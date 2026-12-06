@@ -45,8 +45,11 @@ pub fn handle(
             }
         }
         "mouse-scroll" => {
-            let delta_x = structure.get::<f64>("delta_pointer_x").unwrap_or(0.0);
-            let delta_y = structure.get::<f64>("delta_pointer_y").unwrap_or(0.0);
+            // GStreamer follows the WPE/WebKit wheel convention, where a
+            // positive delta means scrolling up or left. `InputEvent` uses
+            // DOM-style pixel deltas (positive is down/right), so flip them.
+            let delta_x = -structure.get::<f64>("delta_pointer_x").unwrap_or(0.0);
+            let delta_y = -structure.get::<f64>("delta_pointer_y").unwrap_or(0.0);
             input.send(InputEvent::Scroll { delta_x, delta_y });
         }
         "key-press" | "key-release" => {

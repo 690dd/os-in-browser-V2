@@ -7,6 +7,9 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Context, Result};
 
 /// A normalised input event, already expressed in host screen coordinates.
+///
+/// Scroll deltas follow DOM wheel conventions: positive values scroll down
+/// and right.
 #[derive(Debug, Clone)]
 pub enum InputEvent {
     Move { x: f64, y: f64 },
