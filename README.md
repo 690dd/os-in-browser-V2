@@ -280,10 +280,11 @@ npm --prefix web run build
 
 ## Forking
 
-Replace `OWNER` in `Cargo.toml`, `package.json` files, and documentation links
-with your GitHub account or organization. Do not commit tailnet names, tokens,
-or absolute home paths; the repository uses placeholders such as
-`<host>.<your-tailnet>.ts.net`.
+This repository is published at `github.com/690dd/os-in-browser-V2`. If you fork
+it, update the repository URLs in `Cargo.toml` and
+`deploy/osib-agent.service` to your own account or organization. Do not commit
+tailnet names, tokens, or absolute home paths; the documentation uses
+placeholders such as `<host>.<your-tailnet>.ts.net`.
 
 ## License
 

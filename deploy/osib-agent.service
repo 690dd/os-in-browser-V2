@@ -1,6 +1,6 @@
 [Unit]
 Description=OS in Browser host agent
-Documentation=https://github.com/OWNER/os-in-browser
+Documentation=https://github.com/690dd/os-in-browser-V2
 After=graphical-session.target network-online.target
 PartOf=graphical-session.target
 

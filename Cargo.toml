@@ -8,8 +8,8 @@ edition = "2024"
 rust-version = "1.93"
 license = "MIT OR Apache-2.0"
 authors = ["OS in Browser contributors"]
-repository = "https://github.com/OWNER/os-in-browser"
-homepage = "https://github.com/OWNER/os-in-browser"
+repository = "https://github.com/690dd/os-in-browser-V2"
+homepage = "https://github.com/690dd/os-in-browser-V2"
 
 [profile.release]
 opt-level = 3
