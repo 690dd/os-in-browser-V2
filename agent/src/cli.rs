@@ -58,7 +58,17 @@ pub struct Cli {
     pub audio: bool,
 
     /// Inject remote mouse and keyboard events.
-    #[arg(long, env = "OSIB_ALLOW_INPUT", default_value_t = true)]
+    ///
+    /// Enabled by default. Pass `--allow-input=false` to watch without
+    /// injecting input.
+    #[arg(
+        long,
+        env = "OSIB_ALLOW_INPUT",
+        default_value_t = true,
+        action = clap::ArgAction::Set,
+        num_args = 0..=1,
+        default_missing_value = "true"
+    )]
     pub allow_input: bool,
 
     /// Use XDamage on X11 to skip unchanged frames (Linux only).
