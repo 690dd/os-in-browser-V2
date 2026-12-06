@@ -1,0 +1,23 @@
+[Unit]
+Description=OS in Browser host agent
+Documentation=https://github.com/OWNER/os-in-browser
+After=graphical-session.target network-online.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/osib-agent --web-root %h/.local/share/osib/web
+Restart=on-failure
+RestartSec=2
+
+# The agent needs the graphical session for capture and input.
+Environment=DISPLAY=:0
+Environment=XAUTHORITY=%h/.Xauthority
+Environment=RUST_LOG=info,osib_agent=debug
+
+# The agent binds to loopback; publish it with `tailscale serve`.
+# Example:
+#   tailscale serve --bg --https=443 http://127.0.0.1:8080
+
+[Install]
+WantedBy=graphical-session.target

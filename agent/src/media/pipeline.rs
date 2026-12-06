@@ -1,0 +1,191 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use anyhow::{Context, Result};
+use gst::prelude::*;
+use tracing::{info, warn};
+
+use crate::config::Config;
+use crate::input::InputHandle;
+use crate::media::{navigation, sources};
+use crate::state::Geometry;
+
+/// Owns the live GStreamer pipeline.
+#[derive(Clone)]
+pub struct PipelineHandle {
+    pipeline: gst::Pipeline,
+    stopped: Arc<AtomicBool>,
+}
+
+impl PipelineHandle {
+    pub fn build(
+        config: &Config,
+        geometry: Arc<Mutex<Geometry>>,
+        input: Option<InputHandle>,
+    ) -> Result<Self> {
+        let pipeline = gst::Pipeline::with_name("osib");
+        let webrtcsink = gst::ElementFactory::make("webrtcsink")
+            .name("ws")
+            .build()
+            .context("webrtcsink is unavailable; gst-plugin-webrtc was not linked")?;
+
+        configure_webrtcsink(&webrtcsink, config)?;
+        pipeline.add(&webrtcsink)?;
+
+        let video_pad = webrtcsink
+            .request_pad_simple("video_%u")
+            .context("webrtcsink did not expose a video request pad")?;
+
+        install_geometry_probe(&video_pad, Arc::clone(&geometry));
+
+        if let Some(input) = input {
+            install_navigation_probe(&video_pad, geometry, input);
+        }
+
+        let (video_source, video_description) = sources::video(config)?;
+        pipeline.add(&video_source)?;
+        let video_src = video_source.static_pad("src").context("video source has no src pad")?;
+        video_src.link(&video_pad).context("failed to link video source to webrtcsink")?;
+        info!(source = %video_description, "video capture configured");
+
+        if let Some((audio_source, audio_description)) = sources::audio(config)? {
+            let audio_pad = webrtcsink
+                .request_pad_simple("audio_%u")
+                .context("webrtcsink did not expose an audio request pad")?;
+            pipeline.add(&audio_source)?;
+            let audio_src =
+                audio_source.static_pad("src").context("audio source has no src pad")?;
+            audio_src.link(&audio_pad).context("failed to link audio source to webrtcsink")?;
+            info!(source = %audio_description, "audio capture configured");
+        }
+
+        pipeline
+            .set_state(gst::State::Playing)
+            .context("failed to start the GStreamer pipeline")?;
+
+        let handle = Self { pipeline, stopped: Arc::new(AtomicBool::new(false)) };
+        handle.spawn_bus_watch();
+
+        Ok(handle)
+    }
+
+    pub fn stop(&self) {
+        if self.stopped.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let _ = self.pipeline.set_state(gst::State::Null);
+    }
+
+    fn spawn_bus_watch(&self) {
+        let Some(bus) = self.pipeline.bus() else {
+            return;
+        };
+        let stopped = Arc::clone(&self.stopped);
+
+        let _ = std::thread::Builder::new().name("osib-bus".to_string()).spawn(move || {
+            while !stopped.load(Ordering::Relaxed) {
+                let Some(message) = bus.timed_pop(gst::ClockTime::from_mseconds(250)) else {
+                    continue;
+                };
+
+                use gst::MessageView;
+                match message.view() {
+                    MessageView::Eos(..) => {
+                        info!("pipeline reached end of stream");
+                        break;
+                    }
+                    MessageView::Error(error) => {
+                        let detail = error.error();
+                        warn!(
+                            error = %detail,
+                            debug = ?error.debug(),
+                            "pipeline error"
+                        );
+                        break;
+                    }
+                    MessageView::Warning(warning) => {
+                        let detail = warning.error();
+                        warn!(error = %detail, "pipeline warning");
+                    }
+                    _ => {}
+                }
+            }
+        });
+    }
+}
+
+fn configure_webrtcsink(webrtcsink: &gst::Element, config: &Config) -> Result<()> {
+    webrtcsink.set_property("run-signalling-server", true);
+    webrtcsink.set_property("signalling-server-host", config.signalling_host.as_str());
+    webrtcsink.set_property("signalling-server-port", u32::from(config.signalling_port));
+    webrtcsink.set_property("enable-control-data-channel", config.allow_input);
+    webrtcsink.set_property("do-fec", false);
+    webrtcsink.set_property("do-retransmission", true);
+    webrtcsink.set_property_from_str("congestion-control", "gcc");
+    webrtcsink.set_property("min-bitrate", config.min_bitrate);
+    webrtcsink.set_property("max-bitrate", config.max_bitrate);
+    webrtcsink.set_property("start-bitrate", config.start_bitrate);
+    webrtcsink.set_property("video-caps", config.video_caps()?);
+
+    // The signalling server is a raw WebSocket endpoint without TLS, so only
+    // bind it to loopback and let the axum proxy + Tailscale Serve terminate
+    // TLS for the browser.
+    if !config.signalling_host.eq_ignore_ascii_case("127.0.0.1")
+        && !config.signalling_host.eq_ignore_ascii_case("localhost")
+        && config.signalling_host != "::1"
+    {
+        tracing::warn!(
+            host = %config.signalling_host,
+            "signalling server is not bound to loopback; keep it private"
+        );
+    }
+
+    // `stun-server` is a nullable string: an empty value disables STUN, which
+    // is the default on a Tailscale-only deployment.
+    webrtcsink.set_property("stun-server", config.stun_server.clone());
+
+    Ok(())
+}
+
+fn install_geometry_probe(pad: &gst::Pad, geometry: Arc<Mutex<Geometry>>) {
+    let _ = pad.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, move |_, info| {
+        let Some(gst::PadProbeData::Event(event)) = info.data.as_ref() else {
+            return gst::PadProbeReturn::Ok;
+        };
+        let gst::EventView::Caps(caps) = event.view() else {
+            return gst::PadProbeReturn::Ok;
+        };
+        let Some(structure) = caps.structure(0) else {
+            return gst::PadProbeReturn::Ok;
+        };
+
+        let width = structure.get::<i32>("width").unwrap_or(0);
+        let height = structure.get::<i32>("height").unwrap_or(0);
+
+        if width <= 0 || height <= 0 {
+            return gst::PadProbeReturn::Ok;
+        }
+
+        if let Ok(mut geometry) = geometry.lock() {
+            geometry.video_width = width as u32;
+            geometry.video_height = height as u32;
+        }
+
+        gst::PadProbeReturn::Ok
+    });
+}
+
+fn install_navigation_probe(pad: &gst::Pad, geometry: Arc<Mutex<Geometry>>, input: InputHandle) {
+    let _ = pad.add_probe(gst::PadProbeType::EVENT_UPSTREAM, move |_, info| {
+        let Some(gst::PadProbeData::Event(event)) = info.data.as_ref() else {
+            return gst::PadProbeReturn::Ok;
+        };
+        let gst::EventView::Navigation(navigation_event) = event.view() else {
+            return gst::PadProbeReturn::Ok;
+        };
+
+        navigation::handle(navigation_event.structure(), geometry.as_ref(), &input);
+
+        gst::PadProbeReturn::Ok
+    });
+}

@@ -1,0 +1,249 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  web:
+    name: Web client
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Type check
+        working-directory: web
+        run: npm run typecheck
+
+      - name: Unit tests
+        working-directory: web
+        run: npm test
+
+      - name: Build
+        working-directory: web
+        run: npm run build
+
+      - name: Upload client
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          if-no-files-found: error
+          retention-days: 7
+
+  agent-linux:
+    name: Agent (Linux)
+    runs-on: ubuntu-26.04
+    needs: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download client
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+
+      - name: Install GStreamer
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libgstreamer-plugins-good1.0-dev libgstreamer-plugins-bad1.0-dev \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-x \
+            libnice-dev libx11-dev libxkbcommon-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Build
+        run: cargo build --release -p osib-agent
+
+      - name: Package
+        run: |
+          target=$(rustc -vV | sed -n 's/^host: //p')
+          scripts/package.sh target/release/osib-agent "$target" artifacts
+
+      - name: Upload agent
+        uses: actions/upload-artifact@v4
+        with:
+          name: osib-agent-linux
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 7
+
+  agent-windows:
+    name: Agent (Windows)
+    runs-on: windows-latest
+    needs: web
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download client
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+
+      - name: Install GStreamer
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "1.28.9"
+          $base = "https://gstreamer.freedesktop.org/data/pkg/windows/$version/msvc"
+          $root = "C:\gstreamer\1.0\msvc_x86_64"
+
+          # Since 1.28 the MSVC installers are Inno Setup bundles: a single
+          # .exe contains both the runtime and the development headers. /TYPE=devel
+          # installs "Runtime and development headers".
+          Invoke-WebRequest "$base/gstreamer-1.0-msvc-x86_64-$version.exe" -OutFile "$env:TEMP\gstreamer.exe"
+
+          Start-Process -FilePath "$env:TEMP\gstreamer.exe" `
+            -ArgumentList "/TYPE=devel", "/DIR=$root", "/ALLUSERS", "/VERYSILENT", "/NORESTART" `
+            -Wait
+
+          if (-not (Test-Path $root)) {
+            throw "GStreamer was not installed at $root"
+          }
+
+          if (-not (Get-Command pkg-config -ErrorAction SilentlyContinue)) {
+            choco install pkgconfiglite -y --no-progress
+          }
+
+          "PKG_CONFIG_PATH=$root\lib\pkgconfig" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "GSTREAMER_1_0_ROOT_MSVC_X86_64=$root" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "GST_PLUGIN_SYSTEM_PATH=$root\lib\gstreamer-1.0" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "$root\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Build
+        run: cargo build --release -p osib-agent
+
+      - name: Package
+        run: |
+          $target = (rustc -vV | Select-String '^host: ').ToString().Split(' ')[1]
+          .\scripts\package.ps1 -Binary target\release\osib-agent.exe -Target $target -OutputDir artifacts
+
+      - name: Upload agent
+        uses: actions/upload-artifact@v4
+        with:
+          name: osib-agent-windows
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 7
+
+  agent-macos:
+    name: Agent (macOS)
+    runs-on: macos-latest
+    needs: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download client
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+
+      - name: Install GStreamer
+        run: |
+          set -euo pipefail
+          version=1.28.9
+          base="https://gstreamer.freedesktop.org/data/pkg/osx/$version"
+
+          curl -fL "$base/gstreamer-1.0-$version-universal.pkg" -o /tmp/gstreamer.pkg
+          curl -fL "$base/gstreamer-1.0-devel-$version-universal.pkg" -o /tmp/gstreamer-devel.pkg
+
+          sudo installer -pkg /tmp/gstreamer.pkg -target /
+          sudo installer -pkg /tmp/gstreamer-devel.pkg -target /
+
+          framework="/Library/Frameworks/GStreamer.framework/Versions/1.0"
+          {
+            echo "PKG_CONFIG_PATH=$framework/lib/pkgconfig"
+            echo "DYLD_FALLBACK_LIBRARY_PATH=$framework/lib"
+            echo "GST_PLUGIN_SYSTEM_PATH=$framework/lib/gstreamer-1.0"
+          } >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Build
+        run: cargo build --release -p osib-agent
+
+      - name: Package
+        run: |
+          target=$(rustc -vV | sed -n 's/^host: //p')
+          scripts/package.sh target/release/osib-agent "$target" artifacts
+
+      - name: Upload agent
+        uses: actions/upload-artifact@v4
+        with:
+          name: osib-agent-macos
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 7

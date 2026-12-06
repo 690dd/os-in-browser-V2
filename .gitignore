@@ -1,0 +1,33 @@
+# Rust
+/target/
+**/*.rs.bk
+*.pdb
+
+# Node / Vite
+node_modules/
+web/dist/
+web/.vite/
+web/coverage/
+*.tsbuildinfo
+
+# Environment / local configuration
+.env
+.env.*
+!.env.example
+*.local
+
+# GStreamer debug dumps
+*.dot
+gst-debug*.log
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Local build artefacts
+/dist/
+/release/
+/artifacts/

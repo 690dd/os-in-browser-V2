@@ -1,0 +1,295 @@
+# OS in Browser
+
+Stream a Windows, macOS, or Linux desktop to a browser tab over a private
+[Tailscale](https://tailscale.com/) network.
+
+The host runs a small Rust agent that captures the screen with
+[GStreamer](https://gstreamer.freedesktop.org/) and publishes it through
+`webrtcsink`. The browser is a static [SolidJS](https://www.solidjs.com/) app
+that consumes the stream with `gstwebrtc-api`. There is no Electron runtime, no
+native viewer, and no cloud relay: media goes browser ↔ host directly over
+Tailscale.
+
+```
+┌──────────────── host ────────────────┐        ┌──────── browser ────────┐
+│ ximagesrc / d3d11 / avfvideosrc      │        │ SolidJS client          │
+│        │                             │        │        │                │
+│        ▼                             │  P2P   │        ▼                │
+│  webrtcsink ── signalling ───────────┼────────┼─► gstwebrtc-api        │
+│        │        (loopback WS)        │  media │        │                │
+│        ▼                             │        │        ▼                │
+│  axum: static files, /api, /webrtc   │        │  <video> + input        │
+└──────────────────────────────────────┘        └─────────────────────────┘
+```
+
+## Project status
+
+This project is being built in public. The table tracks what exists in the
+repository today. **“Implemented” means the code is present; “validated” means
+it has passed the GitHub Actions matrix.** Nothing is validated locally by the
+maintainers, because the agent is only built and exercised on CI runners.
+
+| Area | State | Notes |
+| --- | --- | --- |
+| Repository skeleton, licensing, CI | Implemented | MIT / Apache-2.0 dual license |
+| Documentation, systemd unit, packaging scripts | Implemented | `docs/`, `deploy/`, `scripts/` |
+| GStreamer 1.28 pipeline (`webrtcsink`) | Implemented | Static plugin registration, GCC, FEC off, retransmission on |
+| Linux capture (`ximagesrc`) | Implemented | Whole X screen; X11 only (XWayland works) |
+| Windows capture (`d3d11screencapturesrc`, `gdiscreencapsrc` fallback) | Implemented | Monitor index supported |
+| macOS capture (`avfvideosrc` screen capture) | Implemented | Cursor capture enabled |
+| Input injection (mouse, wheel, keyboard) | Implemented | `enigo` backend; US layout assumed on Windows/macOS |
+| Browser client (SolidJS 2 + `gstwebrtc-api`) | Implemented | Auto-connect, reconnect, stats, fullscreen |
+| Black letterboxing / correct aspect ratio | Implemented | `object-fit: contain` on a black stage |
+| Viewport reporting for accurate pointer mapping | Implemented | `POST /api/viewport` |
+| Tailscale Serve deployment | Documented | Single HTTPS rule, loopback-only agent |
+| Audio capture | Implemented (opt-in) | `--audio`; Windows loopback, default input elsewhere |
+| Clipboard sync | Planned | M1 |
+| Native input backends (`x11rb`, Win32, CoreGraphics) | Planned | M1; replaces `enigo` |
+| Multi-monitor picker, hardware encoder pinning | Planned | M2 |
+| Multi-viewer, TURN fallback, packaging | Planned | M3 |
+| CI validation on Linux / Windows / macOS | Implemented | Workflows in `.github/workflows/`; first run pending |
+
+See [`docs/architecture.md`](docs/architecture.md) for the design and
+[`docs/roadmap.md`](docs/roadmap.md) for milestone details.
+
+## Why this stack
+
+- **GStreamer 1.28 + `webrtcsink`** gives a maintained WebRTC producer with
+  congestion control, retransmission, and a signalling server, without writing
+  SDP/ICE plumbing by hand.
+- **`gstwebrtc-api`** already implements the browser-side consumer session and
+  the remote-control data channel, including GstNavigation input events.
+- **SolidJS** compiles to small, fast DOM code with no virtual DOM, which keeps
+  the client responsive on low-power devices.
+- **Tailscale Serve** terminates TLS and restricts access to the tailnet, so the
+  agent can stay bound to loopback and no public port is opened.
+
+## Prerequisites
+
+### All platforms
+
+- **Rust** 1.93 or newer (`rustup` recommended).
+- **Node.js** 22.12 or newer and npm 10 or newer.
+- **GStreamer 1.28.x** runtime and development packages, including:
+  - core: `gstreamer-1.0`, `gstreamer-base-1.0`, `gstreamer-app-1.0`,
+    `gstreamer-audio-1.0`, `gstreamer-video-1.0`, `gstreamer-pbutils-1.0`,
+    `gstreamer-net-1.0`
+  - WebRTC: `gstreamer-webrtc-1.0`, `gstreamer-sdp-1.0`, `gstreamer-rtp-1.0`,
+    plus `libnice`
+  - plugins: `webrtcbin`, `nice`, `vp8enc`/`vp9enc`, and preferably
+    `openh264enc`
+- **Tailscale** on both the host and the device running the browser.
+
+The exact 1.28.x patch release is not critical, but the development headers must
+match the runtime. The Windows and macOS installers from
+[gstreamer.freedesktop.org/download](https://gstreamer.freedesktop.org/download/)
+include the required plugins.
+
+### Linux
+
+```bash
+# Debian / Ubuntu
+sudo apt install \
+  libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+  libgstreamer-plugins-bad1.0-dev libgstreamer-plugins-good1.0-dev \
+  gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+  gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-x \
+  libnice-dev libx11-dev libxkbcommon-dev
+```
+
+Capture uses `ximagesrc`, so the agent must run inside an X11 session (a normal
+X11 desktop, or XWayland). Native Wayland capture is not implemented yet.
+
+### Windows
+
+1. Install the GStreamer **1.28 MSVC x86_64** installer. Since 1.28 the
+   installer is a single Inno Setup bundle; select the *Runtime and development
+   headers* (`devel`) component, for example:
+
+   ```powershell
+   .\gstreamer-1.0-msvc-x86_64-1.28.9.exe /TYPE=devel
+   ```
+
+2. Add `C:\gstreamer\1.0\msvc_x86_64\bin` to `PATH`, or run the agent from a
+   shell where `gst-launch-1.0.exe` works.
+3. Install `pkg-config` (for example `choco install pkgconfiglite`) and set
+   `PKG_CONFIG_PATH` to
+   `C:\gstreamer\1.0\msvc_x86_64\lib\pkgconfig` for the build.
+
+### macOS
+
+1. Install the GStreamer runtime and development packages.
+2. Grant **Screen Recording** and **Accessibility** permissions to the terminal
+   (or the packaged app) that runs the agent. Without them, capture is black and
+   input injection is ignored.
+3. If GStreamer is not on the default path, export:
+
+   ```bash
+   export PKG_CONFIG_PATH="/Library/Frameworks/GStreamer.framework/Versions/1.0/lib/pkgconfig"
+   export DYLD_FALLBACK_LIBRARY_PATH="/Library/Frameworks/GStreamer.framework/Versions/1.0/lib"
+   ```
+
+## Build
+
+```bash
+# 1. Build the browser client
+npm --prefix web ci
+npm --prefix web run build
+
+# 2. Build the agent
+cargo build --release -p osib-agent
+```
+
+The agent looks for the client in `web/dist` (relative to the working
+directory), next to the executable, and in `./dist`. Override with `--web-root`.
+
+See [`docs/build.md`](docs/build.md) for platform-specific GStreamer setup,
+environment variables, and CI notes.
+
+## Run
+
+```bash
+./target/release/osib-agent --web-root web/dist
+```
+
+The agent listens on `127.0.0.1:8080` by default. Open
+`http://127.0.0.1:8080/` on the host to verify the client loads.
+
+### Expose it to your tailnet
+
+```bash
+tailscale serve --bg --https=443 http://127.0.0.1:8080
+tailscale serve status
+```
+
+Then open `https://<host>.<your-tailnet>.ts.net/` from any device on the
+tailnet. Tailscale Serve terminates TLS, so the browser gets a secure context
+and WebRTC works without extra certificates.
+
+To stop serving:
+
+```bash
+tailscale serve --https=443 off
+```
+
+See [`docs/tailscale.md`](docs/tailscale.md) for details.
+
+## Configuration
+
+| Flag | Environment variable | Default | Description |
+| --- | --- | --- | --- |
+| `--bind` | `OSIB_BIND` | `127.0.0.1:8080` | HTTP/WebSocket listen address |
+| `--signalling-host` | `OSIB_SIGNALLING_HOST` | `127.0.0.1` | Loopback host for the internal signalling server |
+| `--signalling-port` | `OSIB_SIGNALLING_PORT` | `8443` | Internal signalling port |
+| `--web-root` | `OSIB_WEB_ROOT` | auto-detect | Directory containing `index.html` |
+| `--fps` | `OSIB_FPS` | `60` | Capture frame rate |
+| `--codecs` | `OSIB_CODECS` | `h264,vp8,vp9` | Preferred video codecs, in order |
+| `--min-bitrate` | `OSIB_MIN_BITRATE` | `1000000` | Minimum congestion-controlled bitrate, bit/s |
+| `--max-bitrate` | `OSIB_MAX_BITRATE` | `40000000` | Maximum bitrate, bit/s |
+| `--start-bitrate` | `OSIB_START_BITRATE` | `8000000` | Starting bitrate, bit/s |
+| `--stun-server` | `OSIB_STUN_SERVER` | empty | Optional STUN URI; empty disables STUN |
+| `--audio` | `OSIB_AUDIO` | `false` | Capture audio (Windows loopback; default input elsewhere) |
+| `--allow-input` | `OSIB_ALLOW_INPUT` | `true` | Inject remote mouse and keyboard events |
+| `--use-damage` | `OSIB_USE_DAMAGE` | `false` | Use XDamage on X11 to skip unchanged frames |
+| `--monitor` | `OSIB_MONITOR` | `0` | Monitor index (Windows; ignored on Linux/macOS) |
+
+Bitrates are in **bit/s**, matching `webrtcsink`. For example, `8_000_000` is
+8 Mbit/s.
+
+### Disable input injection
+
+```bash
+./osib-agent --allow-input=false
+```
+
+This is useful for a read-only dashboard or when debugging capture.
+
+## How input works
+
+1. The browser attaches the `<video>` element to `ConsumerSession.remoteController`.
+2. `gstwebrtc-api` converts DOM mouse and keyboard events into GstNavigation
+   events and sends them over the control data channel.
+3. `webrtcsink` pushes the events upstream on the video request pad.
+4. The agent probes that pad, maps video pixels to host screen coordinates, and
+   injects the event with `enigo`.
+
+Pointer coordinates are in **video-frame pixels**. The client reports the
+decoded resolution to `POST /api/viewport`, so mapping stays correct when
+`webrtcsink` downscales under congestion control.
+
+On Windows and macOS the agent maps X11 keysym names to physical keys on a US
+layout and relies on the browser sending modifier key events separately. A
+non-US layout may produce incorrect characters; a native input backend with
+layout-aware mapping is planned.
+
+## Repository layout
+
+```
+agent/          Rust host agent (GStreamer, axum, input)
+web/            SolidJS browser client
+deploy/         systemd unit and Tailscale notes
+docs/           architecture, build, deployment, roadmap
+scripts/        helper scripts for CI and local builds
+.github/        CI and release workflows
+```
+
+## Development
+
+```bash
+# Terminal 1: agent (expects web/dist to exist)
+cargo run -p osib-agent -- --web-root web/dist
+
+# Terminal 2: Vite dev server with API and WebSocket proxy
+npm --prefix web run dev
+```
+
+Open `http://127.0.0.1:5173/`. Vite proxies `/api` and `/webrtc` to the agent.
+
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+npm --prefix web run typecheck
+npm --prefix web test
+npm --prefix web run build
+```
+
+## Limitations
+
+- Linux capture requires X11 (or XWayland). Native Wayland capture is not
+  implemented yet.
+- Windows and macOS keyboard mapping assumes a US layout.
+- `--monitor` is supported on Windows. `ximagesrc` captures the whole X screen,
+  and the macOS screen-capture element captures the main display, so the flag is
+  ignored on Linux and macOS.
+- Audio capture uses the default input on Linux and macOS. Capturing system
+  audio there requires a monitor/loopback device configured at the OS level.
+  Windows uses WASAPI loopback.
+- One viewer at a time. There is no input arbitration between clients.
+- No clipboard sync, TURN fallback, or application-level authentication in v1.
+
+## Security
+
+- The agent binds to loopback by default. Do not expose it to the public
+  internet; use Tailscale Serve.
+- There is no application-level authentication in v1. Access is whatever
+  Tailscale grants to the tailnet.
+- Input injection is enabled by default because that is the point of a remote
+  desktop. Disable it with `--allow-input=false` if you only need to watch.
+- The client does not use public STUN servers by default, so it does not leak
+  addresses to third parties.
+
+## Forking
+
+Replace `OWNER` in `Cargo.toml`, `package.json` files, and documentation links
+with your GitHub account or organization. Do not commit tailnet names, tokens,
+or absolute home paths; the repository uses placeholders such as
+`<host>.<your-tailnet>.ts.net`.
+
+## License
+
+Dual licensed under either of
+
+- Apache License, Version 2.0 ([`LICENSE-APACHE`](LICENSE-APACHE))
+- MIT License ([`LICENSE-MIT`](LICENSE-MIT))
+
+at your option. Contributions are accepted under the same terms.

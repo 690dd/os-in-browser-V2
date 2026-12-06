@@ -1,0 +1,91 @@
+import { describe, expect, it } from "vitest";
+
+import { StatsCollector } from "./stats";
+
+function makeReport(records: Record<string, unknown>): RTCStatsReport {
+  return {
+    forEach(callback: (value: unknown, key: string, parent: RTCStatsReport) => void) {
+      for (const [key, value] of Object.entries(records)) {
+        callback(value, key, this as unknown as RTCStatsReport);
+      }
+    },
+  } as unknown as RTCStatsReport;
+}
+
+function makePeerConnection(reports: RTCStatsReport[]): RTCPeerConnection {
+  let index = 0;
+  return {
+    getStats: async () => {
+      const report = reports[Math.min(index, reports.length - 1)];
+      index += 1;
+      return report;
+    },
+  } as unknown as RTCPeerConnection;
+}
+
+const inbound = (bytesReceived: number, timestamp: number) => ({
+  id: "inbound-video",
+  type: "inbound-rtp",
+  kind: "video",
+  timestamp,
+  bytesReceived,
+  packetsReceived: 990,
+  packetsLost: 10,
+  frameWidth: 1920,
+  frameHeight: 1080,
+  framesPerSecond: 59.9,
+  jitter: 0.004,
+  codecId: "codec-h264",
+});
+
+const codec = {
+  id: "codec-h264",
+  type: "codec",
+  mimeType: "video/H264",
+};
+
+const candidatePair = {
+  id: "pair",
+  type: "candidate-pair",
+  state: "succeeded",
+  nominated: true,
+  currentRoundTripTime: 0.012,
+};
+
+describe("StatsCollector", () => {
+  it("derives bitrate from consecutive samples", async () => {
+    const collector = new StatsCollector();
+    const peerConnection = makePeerConnection([
+      makeReport({
+        "inbound-video": inbound(1_000_000, 1_000),
+        "codec-h264": codec,
+        pair: candidatePair,
+      }),
+      makeReport({
+        "inbound-video": inbound(1_125_000, 2_000),
+        "codec-h264": codec,
+        pair: candidatePair,
+      }),
+    ]);
+
+    const first = await collector.sample(peerConnection);
+    expect(first?.bitrateKbps).toBe(0);
+
+    const second = await collector.sample(peerConnection);
+    expect(second).toMatchObject({
+      width: 1920,
+      height: 1080,
+      bitrateKbps: 1000,
+      packetLossPercent: 1,
+      rttMs: 12,
+      codec: "H264",
+    });
+    expect(second?.jitterMs).toBeCloseTo(4);
+  });
+
+  it("returns null when no inbound video record exists", async () => {
+    const collector = new StatsCollector();
+    const peerConnection = makePeerConnection([makeReport({ pair: candidatePair })]);
+    expect(await collector.sample(peerConnection)).toBeNull();
+  });
+});
