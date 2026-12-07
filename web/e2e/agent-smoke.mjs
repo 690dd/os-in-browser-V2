@@ -363,16 +363,70 @@ async function main() {
   await page.screenshot("agent-stats.png");
 
   // Prove the decoded pixels carry the captured screen, not a black surface.
-  const pixel = await page.evaluate(`(() => {
+  // Sampling both the composited <video> and, via WebCodecs, the decoder's own
+  // output separates a rendering problem from a capture/encode problem.
+  const surface = await page.evaluate(`(async () => {
     const v = document.querySelector("video.screen");
+    const out = {
+      readyState: v.readyState,
+      currentTime: v.currentTime,
+      videoWidth: v.videoWidth,
+      videoHeight: v.videoHeight,
+    };
+    const quality = v.getVideoPlaybackQuality?.();
+    if (quality) {
+      out.playbackQuality = {
+        total: quality.totalVideoFrames,
+        dropped: quality.droppedVideoFrames,
+      };
+    }
     const canvas = document.createElement("canvas");
     canvas.width = v.videoWidth;
     canvas.height = v.videoHeight;
     const ctx = canvas.getContext("2d");
     ctx.drawImage(v, 0, 0);
-    const data = ctx.getImageData(Math.floor(canvas.width / 2), Math.floor(canvas.height / 2), 1, 1).data;
-    return [data[0], data[1], data[2]];
+    const sample = (x, y) => {
+      const d = ctx.getImageData(x, y, 1, 1).data;
+      return [d[0], d[1], d[2]];
+    };
+    out.centre = sample(Math.floor(canvas.width / 2), Math.floor(canvas.height / 2));
+    const grid = new Map();
+    for (let gy = 0; gy < 9; gy++) {
+      for (let gx = 0; gx < 9; gx++) {
+        const key = sample(
+          Math.floor((canvas.width * (gx + 0.5)) / 9),
+          Math.floor((canvas.height * (gy + 0.5)) / 9),
+        ).join(",");
+        grid.set(key, (grid.get(key) ?? 0) + 1);
+      }
+    }
+    out.grid = [...grid.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+    try {
+      const track = v.srcObject.getVideoTracks()[0];
+      const processor = new MediaStreamTrackProcessor({ track });
+      const reader = processor.readable.getReader();
+      const { value: frame } = await reader.read();
+      const fc = document.createElement("canvas");
+      fc.width = frame.displayWidth;
+      fc.height = frame.displayHeight;
+      const fctx = fc.getContext("2d");
+      fctx.drawImage(frame, 0, 0);
+      const d = fctx.getImageData(Math.floor(fc.width / 2), Math.floor(fc.height / 2), 1, 1).data;
+      out.decoderFrame = {
+        width: frame.displayWidth,
+        height: frame.displayHeight,
+        timestamp: frame.timestamp,
+        centre: [d[0], d[1], d[2]],
+      };
+      frame.close();
+      reader.releaseLock();
+    } catch (err) {
+      out.decoderFrameError = String(err);
+    }
+    return out;
   })()`);
+  report("surface", surface);
+  const pixel = surface.centre;
   report("centre_pixel", pixel);
   const [red, green, blue] = pixel;
   if (blue < 60 || blue <= red + 15 || green <= red) {

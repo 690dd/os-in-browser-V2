@@ -286,7 +286,7 @@ jobs:
 
       - name: Start the agent under Xvfb
         env:
-          GST_DEBUG: "webrtcsink:6,capsfilter:6"
+          GST_DEBUG: "2,webrtcsink:6,capsfilter:6"
           GST_DEBUG_NO_COLOR: "1"
         run: |
           set -euo pipefail
@@ -305,6 +305,17 @@ jobs:
           Xvfb :99 -screen 0 1440x900x24 -nolisten tcp > /tmp/xvfb.log 2>&1 &
           sleep 1
           DISPLAY=:99 xsetroot -solid '#2b4a6f'
+          sleep 1
+
+          # Independently prove that the Xvfb root colour survives capture and
+          # an H.264 encode/decode round trip, so a black frame in the browser
+          # can be attributed to the WebRTC transport or the client instead.
+          DISPLAY=:99 gst-launch-1.0 -q ximagesrc num-buffers=30 \
+            ! video/x-raw,format=I420,width=1440,height=900,framerate=30/1 \
+            ! openh264enc ! h264parse ! avdec_h264 \
+            ! videoconvert ! video/x-raw,format=RGB \
+            ! filesink location=/tmp/root.rgb 2>&1 | tail -n 5 || true
+          python3 -c 'import pathlib; size = 1440 * 900 * 3; data = pathlib.Path("/tmp/root.rgb").read_bytes(); frames = len(data) // size; offset = (frames - 1) * size + (450 * 1440 + 720) * 3; print("capture frames:", frames); print("capture centre rgb:", list(data[offset:offset + 3]) if frames else "n/a")'
 
           DISPLAY=:99 /tmp/osib/osib-agent \
             --bind 127.0.0.1:8080 \
@@ -353,6 +364,8 @@ jobs:
           echo "--- listeners ---"; ss -ltnp || true
           echo "--- caps negotiation ---"
           grep -E "capsfilter|caps filter|intersect:|Encoder filter|not-negotiated|codec-parser" /tmp/agent.log | tail -n 120 || true
+          echo "--- warnings and errors ---"
+          grep -E "WARN|ERROR" /tmp/agent.log | tail -n 60 || true
           echo "--- agent log (tail) ---"; tail -n 120 /tmp/agent.log || true
 
       - name: Collect logs for the artifact
