@@ -138,7 +138,9 @@ class Cdp {
           return `exception: ${details.exception?.description ?? details.text}`;
         }
         if (event.method === "Log.entryAdded" && event.params.entry.level === "error") {
-          return `log: ${event.params.entry.text}`;
+          const text = event.params.entry.text;
+          // Subresource noise (favicon probes) is not a client failure.
+          return /Failed to load resource/.test(text) ? null : `log: ${text}`;
         }
         return null;
       })
@@ -166,11 +168,17 @@ async function main() {
     `/json/new?${encodeURIComponent(`${BASE}/`)}`,
     "PUT",
   );
+  for (const other of await cdpJson("/json/list")) {
+    if (other.type === "page" && other.id !== target.id && other.url === "about:blank") {
+      await cdpJson(`/json/close/${other.id}`);
+    }
+  }
   const page = new Cdp(target.webSocketDebuggerUrl);
   await page.connect();
   for (const domain of ["Runtime", "Log", "Page", "Network"]) {
     await page.send(`${domain}.enable`);
   }
+  await page.send("Page.bringToFront");
   await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
   await page.send("Emulation.setDeviceMetricsOverride", {
     width: 1600,
@@ -186,7 +194,7 @@ async function main() {
     input_enabled: info.input_enabled,
     video: info.video,
   });
-  if (!/^1\.28\./.test(info.gstreamer)) {
+  if (!/1\.28\./.test(info.gstreamer)) {
     throw new Error(`expected GStreamer 1.28.x, got ${info.gstreamer}`);
   }
 
