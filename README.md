@@ -26,8 +26,9 @@ Tailscale.
 
 This project is being built in public. The table tracks what exists in the
 repository today. **“Implemented” means the code is present; “validated” means
-it has passed the GitHub Actions matrix.** Nothing is validated locally by the
-maintainers, because the agent is only built and exercised on CI runners.
+it has passed the GitHub Actions matrix.** The agent is never built or run on
+the maintainers' machines, only on CI runners; the browser client is also
+checked locally against a mock signalling peer.
 
 | Area | State | Notes |
 | --- | --- | --- |
@@ -47,10 +48,31 @@ maintainers, because the agent is only built and exercised on CI runners.
 | Native input backends (`x11rb`, Win32, CoreGraphics) | Planned | M1; replaces `enigo` |
 | Multi-monitor picker, hardware encoder pinning | Planned | M2 |
 | Multi-viewer, TURN fallback, packaging | Planned | M3 |
-| CI validation on Linux / Windows / macOS | Implemented | Workflows in `.github/workflows/`; first run pending |
+| CI validation on Linux / Windows / macOS | Implemented | Builds, clippy, tests and packaged artifacts for all three |
+| End-to-end agent + browser test | Implemented | `e2e-linux` CI job: Xvfb → `ximagesrc` → `webrtcsink` → headless Chrome |
 
 See [`docs/architecture.md`](docs/architecture.md) for the design and
 [`docs/roadmap.md`](docs/roadmap.md) for milestone details.
+
+### Verification
+
+The two halves are tested independently, without shipping an Electron client:
+
+- **Browser client** — the built `web/dist` artifact was loaded in Brave
+  (Chromium 158) against a mock `webrtcsink` signalling peer. It negotiated a
+  live VP8 stream, showed advancing frames and live `getStats()` values, sent
+  mouse/keyboard/wheel input over the control data channel, reported the
+  decoded resolution back over `POST /api/viewport`, and letterboxed with
+  pure black at 16:10, 1:1 and 21:9 viewports.
+- **Agent** — the `e2e-linux` CI job unpacks the release tarball, boots the
+  binary on a virtual X display, streams a real `ximagesrc` capture through
+  `webrtcsink`, and drives the shipped client in headless Chrome. It asserts
+  a live stream, advancing frames, the decoded colour matching the screen,
+  viewport round-tripping and pointer movement from a browser click.
+
+Not covered by automation yet: real desktop sessions (capture permissions on
+macOS, Windows monitor selection) and the Tailscale Serve hop. These need a
+manual run on each operating system.
 
 ## Why this stack
 
@@ -252,6 +274,13 @@ cargo clippy --workspace --all-targets -- -D warnings
 npm --prefix web run typecheck
 npm --prefix web test
 npm --prefix web run build
+```
+
+The end-to-end test needs a running agent, Chrome/Chromium, and (on Linux)
+Xvfb plus the GStreamer plugins listed above:
+
+```bash
+node web/e2e/agent-smoke.mjs --url http://127.0.0.1:8080
 ```
 
 ## Limitations
