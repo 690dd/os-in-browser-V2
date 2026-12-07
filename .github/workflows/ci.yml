@@ -347,8 +347,7 @@ jobs:
       - name: Run the browser end-to-end test
         env:
           DISPLAY: ":99"
-        run: node web/e2e/agent-smoke.mjs --url http://127.0.0.1:8080 --out e2e-artifacts \
-          --expect-centre 43,74,111
+        run: node web/e2e/agent-smoke.mjs --url http://127.0.0.1:8080 --out e2e-artifacts --expect-centre 43,74,111
 
       - name: Verify injected pointer position
         env:

@@ -40,21 +40,37 @@ checked locally against a mock signalling peer.
 | Repository skeleton, licensing, CI | Implemented | MIT / Apache-2.0 dual license |
 | Documentation, systemd unit, packaging scripts | Implemented | `docs/`, `deploy/`, `scripts/` |
 | GStreamer 1.28 pipeline (`webrtcsink`) | Implemented | Static plugin registration, GCC, FEC off, retransmission on |
-| Linux capture (`ximagesrc`) | Implemented | Whole X screen; X11 only (XWayland works) |
-| Windows capture (`d3d11screencapturesrc`, `gdiscreencapsrc` fallback) | Implemented | Monitor index supported |
-| macOS capture (`avfvideosrc` screen capture) | Implemented | Cursor capture enabled |
-| Input injection (mouse, wheel, keyboard) | Validated (Linux) | `enigo` backend; drag + typing verified over the tailnet; US layout assumed on Windows/macOS |
+| Linux capture (`ximagesrc`) | Validated | Whole X screen; X11 only (XWayland works) |
+| Windows capture (`d3d11screencapturesrc`, `gdiscreencapsrc` fallback) | Validated | Hosted `windows-latest` session 2, 1024×768; monitor index supported |
+| macOS capture (`avfvideosrc` screen capture) | Validated | Hosted `macos-latest` GUI session, 1024×768; cursor capture enabled |
+| Input injection (mouse, wheel, keyboard) | Validated (Linux, Windows, macOS) | `enigo` backend; drag + typing verified over the tailnet on all three; US layout assumed on Windows/macOS |
 | Browser client (SolidJS 2 + `gstwebrtc-api`) | Implemented | Auto-connect, reconnect, stats, fullscreen |
 | Black letterboxing / correct aspect ratio | Implemented | `object-fit: contain` on a black stage |
 | Viewport reporting for accurate pointer mapping | Implemented | `POST /api/viewport` |
-| Tailscale Serve deployment | Validated | HTTPS rule, loopback-only agent, ephemeral CI node |
+| Tailscale Serve deployment | Validated (Linux, Windows, macOS) | HTTPS rule, loopback-only agent, ephemeral CI node |
 | Audio capture | Implemented (opt-in) | `--audio`; Windows loopback, default input elsewhere |
 | Clipboard sync | Planned | M1 |
 | Native input backends (`x11rb`, Win32, CoreGraphics) | Planned | M1; replaces `enigo` |
 | Multi-monitor picker, hardware encoder pinning | Planned | M2 |
 | Multi-viewer, TURN fallback, packaging | Planned | M3 |
 | CI validation on Linux / Windows / macOS | Validated | Builds, clippy, tests and packaged artifacts for all three |
-| End-to-end agent + browser test | Validated | `e2e-linux`: Xvfb → `ximagesrc` → `webrtcsink` → headless Chrome, H.264 1440×900@60 |
+| End-to-end agent + browser test | Validated | Chrome drives each runner: live frames, viewport round trip and input on Linux, Windows and macOS |
+
+### Runner support
+
+| Runner | Desktop session | Codec | Verified on 2026-12-07 |
+| --- | --- | --- | --- |
+| `ubuntu-26.04` | Xvfb + openbox + xterm | H.264 | 1440×900@60, typing + drag, 226 ms RTT |
+| `windows-latest` | Session 2, `explorer.exe`, 1024×768 | H.264 | 60 fps, pointer + typing in Notepad, 245 ms RTT |
+| `macos-latest` (arm64) | Logged-in GUI session, 1024×768 | H.264 (`x264enc`) | 60 fps, pointer + typing in Terminal, 175 ms RTT |
+
+The hosted images provide a logged-in desktop even though the job runs
+non-interactively: Windows runners execute in the active console session (not
+session 0) and macOS runners boot Finder and the Dock with a pre-granted Screen
+Recording permission for `/bin/bash`. `diagnose-windows.yml` and
+`probe-desktop.yml` record the evidence on the images; `stream-windows.yml`,
+`stream-macos.yml` and `stream.yml` are the deployable versions.
+
 
 See [`docs/architecture.md`](docs/architecture.md) for the design and
 [`docs/roadmap.md`](docs/roadmap.md) for milestone details.
@@ -87,10 +103,31 @@ The two halves are tested independently, without shipping an Electron client:
   produced the expected output in the stream, dragging the terminal by its title
   bar moved it, and Enter reached the rendered frame 368 ms after dispatch;
   screenshots of each step were captured from Brave.
+- **Windows runner** — a `stream-windows.yml` dispatch on `windows-latest`
+  reached agent-ready in **107 s**, including the GStreamer runtime install, the
+  release download, the tailnet join and the HTTPS certificate. GitHub runs the
+  job in session 2 with `explorer.exe`, not session 0, so
+  `d3d11screencapturesrc` negotiated 1024×768 BGRA on the Microsoft Basic Render
+  Driver. The client in Brave decoded H.264 at 60 fps, about 0.5 Mbit/s, with a
+  245 ms round trip over DERP. Clicking moved the desktop pointer and typing
+  appeared in Notepad; both steps were captured from Brave.
+- **macOS runner** — a `stream-macos.yml` dispatch on `macos-latest` (arm64)
+  reached agent-ready in **67 s**. The logged-in GUI session (Finder, Dock) was
+  captured at 1024×768, the client in Brave decoded it at 60 fps with a 175 ms
+  round trip, and typing `clear; echo osib-macos input ok; uname -sm` into
+  Terminal produced the output in the stream. The GStreamer macOS package ships
+  `x264enc` but not `vtenc_h264`, so the workflow pins `--codecs h264` and uses
+  the bundled software encoder instead of the ~4 Mbit/s VP8 fallback.
 
-Not covered by automation yet: real desktop sessions (capture permissions on
-macOS, Windows monitor selection) and input injection on the runner image
-outside the Linux e2e fixture. These need a manual run per operating system.
+The Windows and macOS desktops are verified from Brave with screenshots rather
+than pixel assertions, because their wallpaper is not deterministic like the
+Xvfb root colour. Input injection, the served HTTPS client, advancing frames and
+`getStats()` are checked on all three; the Linux job additionally asserts the
+decoded pixel colour and the pointer's reported position.
+
+![The Windows runner desktop streamed into Brave, with text typed through the browser](docs/assets/runner-windows.png)
+
+![The macOS runner desktop streamed into Brave, with a command typed through the browser](docs/assets/runner-macos.png)
 
 ## Why this stack
 
@@ -116,8 +153,9 @@ outside the Linux e2e fixture. These need a manual run per operating system.
     `gstreamer-net-1.0`
   - WebRTC: `gstreamer-webrtc-1.0`, `gstreamer-sdp-1.0`, `gstreamer-rtp-1.0`,
     plus `libnice`
-  - plugins: `webrtcbin`, `nice`, `vp8enc`/`vp9enc`, and preferably
-    `openh264enc`
+  - plugins: `webrtcbin`, `nice`, `vp8enc`/`vp9enc`, and an H.264 encoder
+    (`openh264enc`, `x264enc`, or a platform encoder such as `vtenc_h264` or
+    `mfh264enc`)
 - **Tailscale** on both the host and the device running the browser.
 
 The exact 1.28.x patch release is not critical, but the development headers must
@@ -167,7 +205,10 @@ manager/desktop, or at least one full-screen client, before the agent.
 1. Install the GStreamer runtime and development packages.
 2. Grant **Screen Recording** and **Accessibility** permissions to the terminal
    (or the packaged app) that runs the agent. Without them, capture is black and
-   input injection is ignored.
+   input injection is ignored. The hosted `macos-latest` image already grants
+   Screen Recording to `/bin/bash` and boots a logged-in desktop.
+3. The official macOS installer ships `x264enc` but no `vtenc_h264`, so run the
+   agent with `--codecs h264` to avoid a VP8 fallback.
 3. If GStreamer is not on the default path, export:
 
    ```bash
@@ -363,11 +404,14 @@ node web/e2e/agent-smoke.mjs --url http://127.0.0.1:8080
 
 ## Limitations
 
-- End-to-end verification runs on Linux runners. GitHub-hosted Windows runners
-  have no logged-in interactive desktop (the service runs in session 0) and
-  macOS runners cannot grant Screen Recording permission non-interactively, so
-  desktop capture and input on those systems need a self-hosted runner or a
-  logged-in VM; their agent builds, tests and clippy still run in CI.
+- End-to-end verification targets the hosted runner images: Linux under
+  Xvfb/openbox, Windows in console session 2 with the Basic Render Driver, and
+  the macOS GUI session. A self-hosted Windows runner whose service runs in
+  session 0 has no desktop to capture, and macOS requires Screen Recording (and,
+  on a normal Mac, Accessibility) grants for the process that launches the
+  agent; the hosted image pre-grants Screen Recording to `/bin/bash`. Hardware
+  encoding depends on the image: the GStreamer macOS package has no
+  `vtenc_h264`, so the macOS workflow streams H.264 through `x264enc`.
 - Linux capture requires X11 (or XWayland). Native Wayland capture is not
   implemented yet.
 - Windows and macOS keyboard mapping assumes a US layout.

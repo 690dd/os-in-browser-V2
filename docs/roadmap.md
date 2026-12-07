@@ -25,17 +25,21 @@ build an agent, and the session is one viewer over Tailscale Serve.
 - [x] Packaged `stream.yml` (`workflow_dispatch`: display session, prebuilt
       agent, ephemeral tailnet node, `tailscale serve`)
 - [x] Boot time measurement, job start → first frame (30 s to ready, 3.5 s cold
-      navigation to first frame on `ubuntu-26.04`)
+      navigation to first frame on `ubuntu-26.04`; 107 s on `windows-latest`,
+      67 s on `macos-latest`)
 - [x] First tagged release (`v0.1.0`)
 
 Known M0 limitations:
 
 - The agent must run in an X11 session on Linux. Native Wayland capture is not
   implemented; XWayland is supported.
-- Desktop streaming is verified on Linux runners. GitHub-hosted Windows runners
-  have no logged-in interactive desktop and macOS runners cannot grant Screen
-  Recording permission, so those systems need a self-hosted runner or a
-  logged-in VM for an end-to-end check.
+- The hosted Windows image runs jobs in console session 2 with `explorer.exe`;
+  a self-hosted runner whose service runs in session 0 has no desktop to
+  capture. macOS requires Screen Recording (and, on a normal Mac, Accessibility)
+  grants for the launching process; the hosted image pre-grants Screen Recording
+  to `/bin/bash`.
+- Hardware encoding depends on the image. The GStreamer macOS package has no
+  `vtenc_h264`, so the macOS workflow uses `x264enc` (`--codecs h264`).
 - Windows and macOS keyboard mapping assumes a US layout.
 - Only one viewer is supported.
 - There is no clipboard sync.
