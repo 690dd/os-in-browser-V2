@@ -30,6 +30,7 @@ impl PipelineHandle {
             .context("webrtcsink is unavailable; gst-plugin-webrtc was not linked")?;
 
         configure_webrtcsink(&webrtcsink, config)?;
+        relax_h264_level(&webrtcsink);
         pipeline.add(&webrtcsink)?;
 
         let video_pad = webrtcsink
@@ -162,6 +163,67 @@ fn configure_webrtcsink(webrtcsink: &gst::Element, config: &Config) -> Result<()
     webrtcsink.set_property("stun-server", config.stun_server.clone());
 
     Ok(())
+}
+
+/// Let the encoder exceed the level the browser advertised for H.264.
+///
+/// gst-plugins-base 1.28.2 removes `level-asymmetry-allowed` from the caps it
+/// parses out of the browser's SDP answer, so `webrtcsink` no longer notices
+/// that level asymmetry was negotiated and pins the per-consumer encoder
+/// filter to the browser's level. A 1440x900@60 screen is level 4.2, while
+/// browsers answer with 3.1, so negotiation then fails with `not-negotiated`
+/// even though the decoder accepts the higher level. Drop the level field
+/// from that filter when it appears; it is informational for the payloader.
+fn relax_h264_level(webrtcsink: &gst::Element) {
+    let _ = webrtcsink.connect_local("consumer-pipeline-created", false, |values| {
+        let Some(pipeline) = values.get(2).and_then(|value| value.get::<gst::Pipeline>().ok())
+        else {
+            return None;
+        };
+
+        let _ = pipeline.connect_local("element-added", false, |values| {
+            let Some(element) = values.get(1).and_then(|value| value.get::<gst::Element>().ok())
+            else {
+                return None;
+            };
+
+            if element.name().starts_with("webrtc-enc-filter") {
+                element.connect_notify_local(Some("caps"), |element, _| {
+                    remove_h264_level(element);
+                });
+            }
+
+            None
+        });
+
+        None
+    });
+}
+
+fn remove_h264_level(element: &gst::Element) {
+    let Ok(caps) = element.property_value("caps").get::<Option<gst::Caps>>() else {
+        return;
+    };
+    let Some(caps) = caps else {
+        return;
+    };
+
+    let mut changed = false;
+    let structures: Vec<gst::Structure> = caps
+        .iter()
+        .map(|structure| {
+            let mut structure = structure.to_owned();
+            if structure.name().as_str() == "video/x-h264" && structure.has_field("level") {
+                structure.remove_field("level");
+                changed = true;
+            }
+            structure
+        })
+        .collect();
+
+    if changed {
+        element.set_property("caps", structures.into_iter().collect::<gst::Caps>());
+    }
 }
 
 fn install_geometry_probe(pad: &gst::Pad, geometry: Arc<Mutex<Geometry>>) {
