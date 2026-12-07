@@ -210,13 +210,14 @@ fn relax_h264_level(webrtcsink: &gst::Element) {
 /// B-frames and loses nothing from baseline here.
 fn pin_x264_baseline(webrtcsink: &gst::Element) {
     webrtcsink.connect("encoder-setup", false, |values| {
-        let encoder = values.get(2).and_then(|value| value.get::<gst::Element>().ok())?;
-
-        if encoder.factory().is_some_and(|factory| factory.name().as_str() == "x264enc") {
+        if let Some(encoder) = values.get(2).and_then(|value| value.get::<gst::Element>().ok())
+            && encoder.factory().is_some_and(|factory| factory.name().as_str() == "x264enc")
+        {
             encoder.set_property_from_str("profile", "constrained-baseline");
         }
 
-        None
+        // The signal returns gboolean; returning None here panics the caller.
+        Some(gst::glib::Value::from(false))
     });
 }
 
