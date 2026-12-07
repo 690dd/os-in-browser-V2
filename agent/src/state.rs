@@ -98,10 +98,10 @@ impl AppState {
             return;
         }
 
-        if let Ok(mut slot) = self.pipeline.lock() {
-            if let Some(pipeline) = slot.take() {
-                pipeline.stop();
-            }
+        if let Ok(mut slot) = self.pipeline.lock()
+            && let Some(pipeline) = slot.take()
+        {
+            pipeline.stop();
         }
     }
 }

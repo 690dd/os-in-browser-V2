@@ -116,12 +116,12 @@ fn normalize_codecs(raw: &[String]) -> Result<Vec<String>> {
 fn find_web_root() -> Result<PathBuf> {
     let mut candidates = Vec::new();
 
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("web/dist"));
-            candidates.push(dir.join("dist"));
-            candidates.push(dir.join("web"));
-        }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        candidates.push(dir.join("web/dist"));
+        candidates.push(dir.join("dist"));
+        candidates.push(dir.join("web"));
     }
 
     candidates.push(PathBuf::from("web/dist"));
