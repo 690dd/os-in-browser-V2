@@ -141,7 +141,7 @@ jobs:
           hostname: osib-${{ github.run_id }}
           # In-memory state has no var root, so tailscaled cannot obtain or
           # store HTTPS certificates ("no TailscaleVarRoot").
-          statedir: /var/lib/tailscale
+          statedir: /tmp/tailscale-state
 
       - name: Join the tailnet (auth key)
         if: ${{ !inputs.dry_run && env.TS_OAUTH_CLIENT_ID == '' }}
