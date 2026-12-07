@@ -286,7 +286,8 @@ jobs:
 
       - name: Start the agent under Xvfb
         env:
-          GST_DEBUG: "3"
+          GST_DEBUG: "webrtcsink:6,capsfilter:6"
+          GST_DEBUG_NO_COLOR: "1"
         run: |
           set -euo pipefail
           gst-inspect-1.0 --version
@@ -350,7 +351,9 @@ jobs:
         run: |
           echo "--- xvfb ---"; cat /tmp/xvfb.log || true
           echo "--- listeners ---"; ss -ltnp || true
-          echo "--- agent log (tail) ---"; tail -n 200 /tmp/agent.log || true
+          echo "--- caps negotiation ---"
+          grep -E "capsfilter|caps filter|intersect:|Encoder filter|not-negotiated|codec-parser" /tmp/agent.log | tail -n 120 || true
+          echo "--- agent log (tail) ---"; tail -n 120 /tmp/agent.log || true
 
       - name: Upload end-to-end artifacts
         if: always()
