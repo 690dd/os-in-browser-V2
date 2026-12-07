@@ -31,6 +31,7 @@ impl PipelineHandle {
 
         configure_webrtcsink(&webrtcsink, config)?;
         relax_h264_level(&webrtcsink);
+        pin_x264_baseline(&webrtcsink);
         pipeline.add(&webrtcsink)?;
 
         let video_pad = webrtcsink
@@ -195,6 +196,28 @@ fn relax_h264_level(webrtcsink: &gst::Element) {
 
             None
         });
+
+        None
+    });
+}
+
+/// Pin x264 to constrained baseline.
+///
+/// `webrtcsink`'s initial discovery fixes the H.264 parser caps to
+/// `profile=constrained-baseline` but leaves x264's `profile` property at its
+/// default (`high`), so the discovery pipeline fails to negotiate and the sink
+/// reports "no codec present". x264 runs with `tune=zerolatency`, so it emits no
+/// B-frames and loses nothing from baseline here.
+fn pin_x264_baseline(webrtcsink: &gst::Element) {
+    webrtcsink.connect("encoder-setup", false, |values| {
+        let encoder = values.get(2).and_then(|value| value.get::<gst::Element>().ok())?;
+
+        if encoder
+            .factory()
+            .is_some_and(|factory| factory.name().as_str() == "x264enc")
+        {
+            encoder.set_property_from_str("profile", "constrained-baseline");
+        }
 
         None
     });
