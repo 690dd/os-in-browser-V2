@@ -176,16 +176,10 @@ fn configure_webrtcsink(webrtcsink: &gst::Element, config: &Config) -> Result<()
 /// from that filter when it appears; it is informational for the payloader.
 fn relax_h264_level(webrtcsink: &gst::Element) {
     let _ = webrtcsink.connect_local("consumer-pipeline-created", false, |values| {
-        let Some(pipeline) = values.get(2).and_then(|value| value.get::<gst::Pipeline>().ok())
-        else {
-            return None;
-        };
+        let pipeline = values.get(2).and_then(|value| value.get::<gst::Pipeline>().ok())?;
 
         let _ = pipeline.connect_local("element-added", false, |values| {
-            let Some(element) = values.get(1).and_then(|value| value.get::<gst::Element>().ok())
-            else {
-                return None;
-            };
+            let element = values.get(1).and_then(|value| value.get::<gst::Element>().ok())?;
 
             if element.name().starts_with("webrtc-enc-filter") {
                 element.connect_notify_local(Some("caps"), |element, _| {
