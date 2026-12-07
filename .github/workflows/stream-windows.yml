@@ -1,0 +1,218 @@
+name: Stream Windows runner
+
+# Streams the Windows runner's own desktop to a browser over Tailscale.
+#
+# windows-latest runs jobs in the active console session (session 2, with
+# explorer.exe), not in session 0, so d3d11screencapturesrc sees the real
+# desktop and SendInput events reach the focused window.
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Minutes to keep the stream up (1-300)
+        default: "60"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stream-windows-runner
+  cancel-in-progress: true
+
+jobs:
+  stream:
+    name: Stream this Windows runner
+    runs-on: windows-latest
+    timeout-minutes: 320
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+      TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET || secrets.TS_OAUTH_CLIENT_SECRET }}
+      TS_AUTHKEY: ${{ secrets.TS_AUTHKEY }}
+      MINUTES: ${{ inputs.minutes }}
+      AGENT_DIR: C:\osib
+      GST_ROOT: C:\gstreamer\1.0\msvc_x86_64
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Record the start time
+        run: |
+          "JOB_START=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Require a tailnet credential
+        run: |
+          $client = [bool]$env:TS_OAUTH_CLIENT_ID
+          $secret = [bool]$env:TS_OAUTH_SECRET
+          $authkey = [bool]$env:TS_AUTHKEY
+          "credential presence: client-id=$client secret=$secret authkey=$authkey"
+          if (-not (($client -and $secret) -or $authkey)) {
+            throw "Add TS_OAUTH_CLIENT_ID + TS_OAUTH_SECRET or TS_AUTHKEY."
+          }
+
+      - name: Install the GStreamer runtime
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "1.28.9"
+          $base = "https://gstreamer.freedesktop.org/data/pkg/windows/$version/msvc"
+          Invoke-WebRequest "$base/gstreamer-1.0-msvc-x86_64-$version.exe" -OutFile "$env:TEMP\gstreamer.exe"
+          Start-Process -FilePath "$env:TEMP\gstreamer.exe" `
+            -ArgumentList "/TYPE=runtime", "/DIR=$env:GST_ROOT", "/ALLUSERS", "/VERYSILENT", "/NORESTART" -Wait
+          "GST_PLUGIN_SYSTEM_PATH=$env:GST_ROOT\lib\gstreamer-1.0" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "$env:GST_ROOT\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+          & "$env:GST_ROOT\bin\gst-inspect-1.0.exe" d3d11screencapturesrc *> $null
+          "d3d11 capture present: $($LASTEXITCODE -eq 0)"
+
+      - name: Fetch the packaged agent
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force $env:AGENT_DIR | Out-Null
+          $downloaded = $false
+          try {
+            gh release download --repo $env:GITHUB_REPOSITORY --pattern '*windows*' --dir $env:AGENT_DIR --clobber
+            $downloaded = $true
+          } catch {
+            "no release asset yet; building from source"
+          }
+          if (-not $downloaded) {
+            throw "No Windows release asset; build one with the Release workflow first."
+          }
+          Get-ChildItem "$env:AGENT_DIR\*.zip" | ForEach-Object {
+            Expand-Archive -Path $_.FullName -DestinationPath $env:AGENT_DIR -Force
+            Remove-Item $_.FullName
+          }
+          Get-ChildItem $env:AGENT_DIR | Select-Object Name, Length
+
+      - name: Describe the desktop session
+        run: |
+          whoami
+          "session: $((Get-Process -Id $PID).SessionId)"
+          query session
+          Get-Process explorer -ErrorAction SilentlyContinue | Select-Object Id, SessionId, ProcessName
+
+      - name: Start the desktop session
+        run: |
+          # A visible window gives the viewer something to click and type into.
+          Start-Process cmd.exe -ArgumentList "/k", "title OS in Browser"
+          Start-Sleep -Seconds 2
+
+      - name: Start the agent
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:DYLD_FALLBACK_LIBRARY_PATH = $null
+          $env:GST_PLUGIN_SYSTEM_PATH = "$env:GST_ROOT\lib\gstreamer-1.0"
+          $env:PATH = "$env:GST_ROOT\bin;$env:PATH"
+          $process = Start-Process -FilePath "$env:AGENT_DIR\osib-agent.exe" `
+            -ArgumentList "--bind", "127.0.0.1:8080", "--allow-input=true" `
+            -WorkingDirectory $env:AGENT_DIR -PassThru `
+            -RedirectStandardOutput "$env:AGENT_DIR\agent.out.log" `
+            -RedirectStandardError "$env:AGENT_DIR\agent.err.log"
+          $process.Id | Out-File "$env:TEMP\agent.pid" -NoNewline
+          $ready = $false
+          for ($i = 0; $i -lt 90; $i++) {
+            try {
+              Invoke-WebRequest -Uri "http://127.0.0.1:8080/healthz" -UseBasicParsing -TimeoutSec 2 | Out-Null
+              $ready = $true
+              break
+            } catch {
+              if ($process.HasExited) { break }
+              Start-Sleep -Seconds 1
+            }
+          }
+          if (-not $ready) {
+            "::error::agent did not become ready"
+            Get-Content "$env:AGENT_DIR\agent.err.log" -Tail 120
+            exit 1
+          }
+          "agent ready (pid $($process.Id))"
+          (Invoke-WebRequest -Uri "http://127.0.0.1:8080/api/info" -UseBasicParsing).Content
+          $elapsed = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - [int]$env:JOB_START
+          "boot to ready: ${elapsed}s"
+          "boot to ready: ${elapsed}s" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+      - name: Join the tailnet (OAuth client)
+        if: ${{ env.TS_OAUTH_CLIENT_ID != '' }}
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET || secrets.TS_OAUTH_CLIENT_SECRET }}
+          tags: tag:osib-runner
+          hostname: osib-${{ github.run_id }}
+          statedir: C:\tailscale-state
+
+      - name: Join the tailnet (auth key)
+        if: ${{ env.TS_OAUTH_CLIENT_ID == '' }}
+        uses: tailscale/github-action@v4
+        with:
+          authkey: ${{ secrets.TS_AUTHKEY }}
+          hostname: osib-${{ github.run_id }}
+          args: --ephemeral
+
+      - name: Check tailnet HTTPS certificates
+        run: |
+          $name = (tailscale status --json | ConvertFrom-Json).Self.DNSName.TrimEnd('.')
+          tailscale cert --cert-file "$env:TEMP\osib.crt" --key-file "$env:TEMP\osib.key" $name
+          if ($LASTEXITCODE -ne 0) {
+            throw "The tailnet cannot issue HTTPS certificates for $name. Enable HTTPS certificates under DNS in the Tailscale admin console."
+          }
+
+      - name: Serve the client
+        run: |
+          $name = (tailscale status --json | ConvertFrom-Json).Self.DNSName.TrimEnd('.')
+          tailscale serve --yes --bg --https=443 http://127.0.0.1:8080
+          if ($LASTEXITCODE -ne 0) {
+            tailscale serve status
+            throw "tailscale serve failed"
+          }
+          tailscale serve status
+          for ($i = 0; $i -lt 30; $i++) {
+            try {
+              Invoke-WebRequest -Uri "https://$name/healthz" -UseBasicParsing -TimeoutSec 5 | Out-Null
+              break
+            } catch { Start-Sleep -Seconds 1 }
+          }
+          (Invoke-WebRequest -Uri "https://$name/healthz" -UseBasicParsing -TimeoutSec 10).Content
+          "stream: https://$name/"
+          "### Open https://$name/" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+      - name: End-to-end check through Chrome
+        continue-on-error: true
+        env:
+          CHROME_PATH: C:\Program Files\Google\Chrome\Application\chrome.exe
+          CDP_PORT: "9223"
+        run: |
+          node --version
+          New-Item -ItemType Directory -Force "$env:TEMP\e2e" | Out-Null
+          node web/e2e/agent-smoke.mjs --url http://127.0.0.1:8080 --out "$env:TEMP\e2e"
+          if ($LASTEXITCODE -ne 0) {
+            "::error::end-to-end check failed"
+            Get-Content "$env:AGENT_DIR\agent.err.log" -Tail 150
+            exit 1
+          }
+
+      - name: Keep streaming
+        run: |
+          "streaming for $env:MINUTES`m"
+          Start-Sleep -Seconds ([int]$env:MINUTES * 60)
+
+      - name: Agent log
+        if: always()
+        run: |
+          Get-Content "$env:AGENT_DIR\agent.err.log" -Tail 200 -ErrorAction SilentlyContinue
+          Get-Content "$env:AGENT_DIR\agent.out.log" -Tail 50 -ErrorAction SilentlyContinue
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-stream-artifacts
+          path: |
+            C:\osib\agent.err.log
+            C:\osib\agent.out.log
+            C:\Users\runneradmin\AppData\Local\Temp\e2e
+          if-no-files-found: warn
+          retention-days: 7

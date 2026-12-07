@@ -32,11 +32,14 @@ jobs:
       - name: Inventory elements
         run: |
           $root = "C:\gstreamer\1.0\msvc_x86_64"
-          foreach ($element in "gdiscreencapsrc", "d3d11screencapturesrc", "d3d11convert", "d3d11download", "pngenc", "filesink", "videoconvert", "avfvideosrc") {
+          foreach ($element in "gdiscreencapsrc", "d3d11screencapturesrc", "d3d11convert", "d3d11download", "pngenc", "filesink", "videoconvert") {
             & "$root\bin\gst-inspect-1.0.exe" $element *> $null
             "{0,-24} {1}" -f $element, $(if ($LASTEXITCODE -eq 0) { "present" } else { "MISSING" })
           }
           & "$root\bin\gst-inspect-1.0.exe" gdiscreencapsrc 2>&1 | Select-Object -First 40
+          # PowerShell steps exit with the last native exit code; a probe miss is
+          # not a failure.
+          exit 0
 
       - name: Filesystem sanity
         run: |

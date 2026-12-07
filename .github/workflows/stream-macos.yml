@@ -1,0 +1,217 @@
+name: Stream macOS runner
+
+# Streams the macOS runner's own desktop to a browser over Tailscale.
+#
+# macOS hosted runners boot a logged-in GUI session (Finder, Dock, WindowServer)
+# and the system TCC database pre-grants Screen Recording to /bin/bash, so an
+# agent launched from a `run:` step captures the real desktop without a prompt.
+#
+# Media goes browser <-> runner over the tailnet; the only HTTP listener is the
+# client on 127.0.0.1:8080, published by `tailscale serve` over HTTPS.
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Minutes to keep the stream up (1-300)
+        default: "60"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stream-macos-runner
+  cancel-in-progress: true
+
+jobs:
+  stream:
+    name: Stream this macOS runner
+    runs-on: macos-latest
+    timeout-minutes: 320
+    env:
+      TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+      TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET || secrets.TS_OAUTH_CLIENT_SECRET }}
+      TS_AUTHKEY: ${{ secrets.TS_AUTHKEY }}
+      MINUTES: ${{ inputs.minutes }}
+      AGENT_DIR: /tmp/osib
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Record the start time
+        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Require a tailnet credential
+        run: |
+          echo "credential presence: client-id=$([ -n "${TS_OAUTH_CLIENT_ID}" ] && echo set || echo missing)" \
+               "secret=$([ -n "${TS_OAUTH_SECRET}" ] && echo set || echo missing)" \
+               "authkey=$([ -n "${TS_AUTHKEY}" ] && echo set || echo missing)"
+          if { [ -z "${TS_OAUTH_CLIENT_ID}" ] || [ -z "${TS_OAUTH_SECRET}" ]; } \
+             && [ -z "${TS_AUTHKEY}" ]; then
+            echo "::error::Add TS_OAUTH_CLIENT_ID + TS_OAUTH_SECRET or TS_AUTHKEY."
+            exit 1
+          fi
+
+      - name: Install the GStreamer runtime
+        run: |
+          set -euo pipefail
+          version=1.28.9
+          base="https://gstreamer.freedesktop.org/data/pkg/osx/$version"
+          curl -fL "$base/gstreamer-1.0-$version-universal.pkg" -o /tmp/gstreamer.pkg
+          sudo installer -pkg /tmp/gstreamer.pkg -target /
+
+      - name: Fetch the packaged agent
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${AGENT_DIR}"
+          if gh release download --repo "${GITHUB_REPOSITORY}" \
+               --pattern '*apple*' --dir "${AGENT_DIR}" --clobber; then
+            echo "using the latest release asset"
+          else
+            echo "no release asset yet; building from source"
+            curl -fL "https://gstreamer.freedesktop.org/data/pkg/osx/1.28.9/gstreamer-1.0-devel-1.28.9-universal.pkg" -o /tmp/gstreamer-devel.pkg
+            sudo installer -pkg /tmp/gstreamer-devel.pkg -target /
+            npm --prefix web ci
+            npm --prefix web run build
+            cargo build --release -p osib-agent
+            target=$(rustc -vV | sed -n 's/^host: //p')
+            scripts/package.sh target/release/osib-agent "${target}" "${AGENT_DIR}"
+          fi
+          tar -xzf "${AGENT_DIR}"/*.tar.gz -C "${AGENT_DIR}"
+          rm -f "${AGENT_DIR}"/*.tar.gz
+          chmod +x "${AGENT_DIR}/osib-agent"
+          ls -l "${AGENT_DIR}"
+
+      - name: Start the desktop session
+        run: |
+          set -euo pipefail
+          # The GUI session already runs Finder and the Dock; open a terminal so
+          # there is a window that accepts typing, and prove capture works
+          # before the agent starts.
+          open -a Terminal
+          sleep 3
+          osascript -e 'tell application "Terminal" to do script "clear" in front window' || true
+          sleep 1
+          screencapture -x /tmp/desktop.png
+          sips -g pixelWidth -g pixelHeight /tmp/desktop.png
+          echo "### macOS desktop" >> "$GITHUB_STEP_SUMMARY"
+          echo "capture: $(sips -g pixelWidth -g pixelHeight /tmp/desktop.png | tail -2 | tr -d '\n')" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Start the agent
+        run: |
+          set -euo pipefail
+          export DYLD_FALLBACK_LIBRARY_PATH="/Library/Frameworks/GStreamer.framework/Versions/1.0/lib"
+          export GST_PLUGIN_SYSTEM_PATH="/Library/Frameworks/GStreamer.framework/Versions/1.0/lib/gstreamer-1.0"
+          cd "${AGENT_DIR}"
+          ./osib-agent --bind 127.0.0.1:8080 --allow-input=true \
+            > /tmp/agent.log 2>&1 &
+          echo $! > /tmp/agent.pid
+          for _ in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:8080/healthz > /dev/null 2>&1; then
+              echo "agent ready after ${SECONDS}s"
+              break
+            fi
+            if ! kill -0 "$(cat /tmp/agent.pid)" 2>/dev/null; then
+              echo "::error::agent exited during startup"
+              tail -n 120 /tmp/agent.log
+              exit 1
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/api/info
+          echo
+          elapsed=$(( $(date +%s) - JOB_START ))
+          echo "boot to ready: ${elapsed}s"
+          echo "boot to ready: ${elapsed}s" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Join the tailnet (OAuth client)
+        if: ${{ env.TS_OAUTH_CLIENT_ID != '' }}
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET || secrets.TS_OAUTH_CLIENT_SECRET }}
+          tags: tag:osib-runner
+          hostname: osib-${{ github.run_id }}
+          # macOS certs need a writable state directory (memory state has no
+          # var root, so tailscaled cannot store TLS certificates).
+          statedir: /tmp/tailscale-state
+
+      - name: Join the tailnet (auth key)
+        if: ${{ env.TS_OAUTH_CLIENT_ID == '' }}
+        uses: tailscale/github-action@v4
+        with:
+          authkey: ${{ secrets.TS_AUTHKEY }}
+          hostname: osib-${{ github.run_id }}
+          args: --ephemeral
+
+      - name: Check tailnet HTTPS certificates
+        run: |
+          set -euo pipefail
+          TS=$(command -v tailscale || echo /usr/local/bin/tailscale)
+          name=$(sudo "$TS" status --json | python3 -c \
+            'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')
+          if ! timeout 180 sudo "$TS" cert --cert-file /tmp/osib.crt --key-file /tmp/osib.key "$name"; then
+            echo "::error::The tailnet cannot issue HTTPS certificates for ${name}. Enable HTTPS certificates under DNS in the Tailscale admin console."
+            exit 1
+          fi
+
+      - name: Serve the client
+        run: |
+          set -euo pipefail
+          TS=$(command -v tailscale || echo /usr/local/bin/tailscale)
+          name=$(sudo "$TS" status --json | python3 -c \
+            'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')
+          if ! timeout 90 sudo "$TS" serve --yes --bg --https=443 http://127.0.0.1:8080; then
+            echo "::error::tailscale serve failed"
+            sudo "$TS" serve status || true
+            exit 1
+          fi
+          sudo "$TS" serve status
+          for i in $(seq 1 30); do
+            if curl -fsS "https://${name}/healthz" > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS "https://${name}/healthz"
+          echo
+          echo "stream: https://${name}/"
+          echo "### Open https://${name}/" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: End-to-end check through Chrome
+        continue-on-error: true
+        env:
+          CHROME_PATH: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+          CDP_PORT: "9223"
+        run: |
+          set -euo pipefail
+          if ! node -e 'process.exit(process.versions.node.split(".")[0] >= 22 ? 0 : 1)'; then
+            echo "node $(node --version) is too old for the e2e script (needs 22+)"
+            exit 1
+          fi
+          mkdir -p /tmp/e2e
+          node web/e2e/agent-smoke.mjs --url http://127.0.0.1:8080 --out /tmp/e2e || {
+            echo "::error::end-to-end check failed"
+            tail -n 150 /tmp/agent.log
+            exit 1
+          }
+
+      - name: Keep streaming
+        run: |
+          echo "streaming for ${MINUTES}m"
+          sleep $(( MINUTES * 60 ))
+
+      - name: Agent log
+        if: always()
+        run: tail -n 200 /tmp/agent.log || true
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: macos-stream-artifacts
+          path: |
+            /tmp/e2e
+            /tmp/desktop.png
+            /tmp/agent.log
+          if-no-files-found: warn
+          retention-days: 7
