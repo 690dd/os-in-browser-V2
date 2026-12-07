@@ -43,7 +43,7 @@ checked locally against a mock signalling peer.
 | Linux capture (`ximagesrc`) | Implemented | Whole X screen; X11 only (XWayland works) |
 | Windows capture (`d3d11screencapturesrc`, `gdiscreencapsrc` fallback) | Implemented | Monitor index supported |
 | macOS capture (`avfvideosrc` screen capture) | Implemented | Cursor capture enabled |
-| Input injection (mouse, wheel, keyboard) | Implemented | `enigo` backend; US layout assumed on Windows/macOS |
+| Input injection (mouse, wheel, keyboard) | Validated (Linux) | `enigo` backend; drag + typing verified over the tailnet; US layout assumed on Windows/macOS |
 | Browser client (SolidJS 2 + `gstwebrtc-api`) | Implemented | Auto-connect, reconnect, stats, fullscreen |
 | Black letterboxing / correct aspect ratio | Implemented | `object-fit: contain` on a black stage |
 | Viewport reporting for accurate pointer mapping | Implemented | `POST /api/viewport` |
@@ -83,7 +83,10 @@ The two halves are tested independently, without shipping an Electron client:
   client. The shipped client in Brave (Chromium 158) on another tailnet machine
   decoded it as H.264 at 1440×900, 68 fps, 0 dropped frames, 0 % packet loss,
   with a 226 ms round trip over a DERP relay. Navigation to the first frame was
-  3.5 s cold and 2.8 s on a warm reload.
+  3.5 s cold and 2.8 s on a warm reload. Typing into the runner's `bash` prompt
+  produced the expected output in the stream, dragging the terminal by its title
+  bar moved it, and Enter reached the rendered frame 368 ms after dispatch;
+  screenshots of each step were captured from Brave.
 
 Not covered by automation yet: real desktop sessions (capture permissions on
 macOS, Windows monitor selection) and input injection on the runner image
@@ -254,6 +257,12 @@ the job alive. It needs one tailnet credential, added as repository secrets:
 The URL is printed in the step summary; nodes the action creates are ephemeral
 and removed when the job ends.
 
+![The runner's desktop streamed into Brave, with the connection statistics panel open](docs/assets/runner-desktop.png)
+
+The browser advertises the size it actually renders through SDP `max-fs`, so a
+small window receives a smaller stream (1152×720 in the capture above) and a
+full-screen viewer receives the full 1440×900 capture.
+
 A `dry_run: true` dispatch runs the same boot path without the tailnet. That
 path currently reaches agent-ready in about **30 s** from runner start on
 `ubuntu-26.04` (`v0.1.0`, 2026-12-07), including the package install, the
@@ -354,6 +363,11 @@ node web/e2e/agent-smoke.mjs --url http://127.0.0.1:8080
 
 ## Limitations
 
+- End-to-end verification runs on Linux runners. GitHub-hosted Windows runners
+  have no logged-in interactive desktop (the service runs in session 0) and
+  macOS runners cannot grant Screen Recording permission non-interactively, so
+  desktop capture and input on those systems need a self-hosted runner or a
+  logged-in VM; their agent builds, tests and clippy still run in CI.
 - Linux capture requires X11 (or XWayland). Native Wayland capture is not
   implemented yet.
 - Windows and macOS keyboard mapping assumes a US layout.
