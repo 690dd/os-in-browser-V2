@@ -136,7 +136,7 @@ jobs:
         uses: tailscale/github-action@v4
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET || secrets.TS_OAUTH_CLIENT_SECRET }}
           tags: tag:osib-runner
           hostname: osib-${{ github.run_id }}
 
