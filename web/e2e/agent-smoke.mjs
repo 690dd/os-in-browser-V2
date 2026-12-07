@@ -20,6 +20,7 @@ for (let i = 2; i < process.argv.length; i += 2) {
 
 const BASE = args.get("url") ?? "http://127.0.0.1:8080";
 const OUT = args.get("out") ?? "e2e-artifacts";
+const CDP_PORT = Number(process.env.CDP_PORT ?? 9222);
 const CHROME =
   process.env.CHROME_PATH ??
   ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"].find(
@@ -60,7 +61,7 @@ const chrome = spawn(
     "--disable-gpu",
     "--hide-scrollbars",
     "--autoplay-policy=no-user-gesture-required",
-    "--remote-debugging-port=9222",
+    "--remote-debugging-port=" + CDP_PORT,
     `--user-data-dir=${profile}`,
     "about:blank",
   ],
@@ -149,7 +150,7 @@ class Cdp {
 }
 
 async function cdpJson(path, method = "GET") {
-  const response = await fetch(`http://127.0.0.1:9222${path}`, { method });
+  const response = await fetch(`http://127.0.0.1:${CDP_PORT}${path}`, { method });
   if (!response.ok) throw new Error(`CDP ${path}: ${response.status}`);
   return response.json();
 }
@@ -170,7 +171,8 @@ async function main() {
   );
   for (const other of await cdpJson("/json/list")) {
     if (other.type === "page" && other.id !== target.id && other.url === "about:blank") {
-      await cdpJson(`/json/close/${other.id}`);
+      // This endpoint answers with plain text, not JSON.
+      await fetch(`http://127.0.0.1:${CDP_PORT}/json/close/${other.id}`);
     }
   }
   const page = new Cdp(target.webSocketDebuggerUrl);
