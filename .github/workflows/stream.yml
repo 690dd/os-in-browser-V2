@@ -139,6 +139,9 @@ jobs:
           oauth-secret: ${{ secrets.TS_OAUTH_SECRET || secrets.TS_OAUTH_CLIENT_SECRET }}
           tags: tag:osib-runner
           hostname: osib-${{ github.run_id }}
+          # In-memory state has no var root, so tailscaled cannot obtain or
+          # store HTTPS certificates ("no TailscaleVarRoot").
+          statedir: /var/lib/tailscale
 
       - name: Join the tailnet (auth key)
         if: ${{ !inputs.dry_run && env.TS_OAUTH_CLIENT_ID == '' }}
@@ -154,7 +157,7 @@ jobs:
           set -euo pipefail
           name=$(sudo tailscale status --json | python3 -c \
             'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')
-          if ! timeout 120 sudo tailscale cert --cert-file /tmp/osib.crt --key-file /tmp/osib.key "$name"; then
+          if ! timeout 180 sudo tailscale cert --cert-file /tmp/osib.crt --key-file /tmp/osib.key "$name"; then
             echo "::error::The tailnet cannot issue HTTPS certificates for ${name}. Enable HTTPS certificates in the Tailscale admin console under DNS, then retry. WebRTC needs a secure context, so plain HTTP is not an alternative."
             exit 1
           fi
