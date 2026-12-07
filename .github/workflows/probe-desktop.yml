@@ -38,7 +38,8 @@ jobs:
             -ArgumentList "/TYPE=devel", "/DIR=$root", "/ALLUSERS", "/VERYSILENT", "/NORESTART" -Wait
           "GST_PLUGIN_SYSTEM_PATH=$root\lib\gstreamer-1.0" | Out-File -FilePath $env:GITHUB_ENV -Append
           "$root\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
-          Get-Command gst-launch-1.0
+          # GITHUB_PATH only applies to later steps; use the full path here too.
+          & "$root\bin\gst-launch-1.0.exe" --version
 
       - name: Capture the current session
         continue-on-error: true
