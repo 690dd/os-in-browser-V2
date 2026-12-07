@@ -6,8 +6,8 @@ name: Stream macOS runner
 # and the system TCC database pre-grants Screen Recording to /bin/bash, so an
 # agent launched from a `run:` step captures the real desktop without a prompt.
 #
-# Media goes browser <-> runner over the tailnet; the only HTTP listener is the
-# client on 127.0.0.1:8080, published by `tailscale serve` over HTTPS.
+# The agent, the HTTPS self-check, the end-to-end test and the keep-alive run in
+# one step: the GitHub runner reaps background processes when a step ends.
 
 on:
   workflow_dispatch:
@@ -66,19 +66,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "${AGENT_DIR}"
-          if gh release download --repo "${GITHUB_REPOSITORY}" \
-               --pattern '*apple*' --dir "${AGENT_DIR}" --clobber; then
-            echo "using the latest release asset"
-          else
-            echo "no release asset yet; building from source"
-            curl -fL "https://gstreamer.freedesktop.org/data/pkg/osx/1.28.9/gstreamer-1.0-devel-1.28.9-universal.pkg" -o /tmp/gstreamer-devel.pkg
-            sudo installer -pkg /tmp/gstreamer-devel.pkg -target /
-            npm --prefix web ci
-            npm --prefix web run build
-            cargo build --release -p osib-agent
-            target=$(rustc -vV | sed -n 's/^host: //p')
-            scripts/package.sh target/release/osib-agent "${target}" "${AGENT_DIR}"
-          fi
+          gh release download --repo "${GITHUB_REPOSITORY}" \
+            --pattern '*apple*' --dir "${AGENT_DIR}" --clobber
           tar -xzf "${AGENT_DIR}"/*.tar.gz -C "${AGENT_DIR}"
           rm -f "${AGENT_DIR}"/*.tar.gz
           chmod +x "${AGENT_DIR}/osib-agent"
@@ -87,12 +76,10 @@ jobs:
       - name: Start the desktop session
         run: |
           set -euo pipefail
-          # The GUI session already runs Finder and the Dock; open a terminal so
-          # there is a window that accepts typing, and prove capture works
-          # before the agent starts.
+          # The GUI session already runs Finder and the Dock; open a terminal,
+          # fill the 1024x768 screen with it, and prove capture works.
           open -a Terminal
           sleep 3
-          # Fill the 1024x768 screen so a click at the centre lands in the shell.
           osascript <<'APPLESCRIPT' || true
           tell application "Terminal"
             do script "clear" in front window
@@ -104,33 +91,6 @@ jobs:
           sips -g pixelWidth -g pixelHeight /tmp/desktop.png
           echo "### macOS desktop" >> "$GITHUB_STEP_SUMMARY"
           echo "capture: $(sips -g pixelWidth -g pixelHeight /tmp/desktop.png | tail -2 | tr -d '\n')" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Start the agent
-        run: |
-          set -euo pipefail
-          export DYLD_FALLBACK_LIBRARY_PATH="/Library/Frameworks/GStreamer.framework/Versions/1.0/lib"
-          export GST_PLUGIN_SYSTEM_PATH="/Library/Frameworks/GStreamer.framework/Versions/1.0/lib/gstreamer-1.0"
-          cd "${AGENT_DIR}"
-          ./osib-agent --bind 127.0.0.1:8080 --allow-input=true \
-            > /tmp/agent.log 2>&1 &
-          echo $! > /tmp/agent.pid
-          for _ in $(seq 1 90); do
-            if curl -fsS http://127.0.0.1:8080/healthz > /dev/null 2>&1; then
-              echo "agent ready after ${SECONDS}s"
-              break
-            fi
-            if ! kill -0 "$(cat /tmp/agent.pid)" 2>/dev/null; then
-              echo "::error::agent exited during startup"
-              tail -n 120 /tmp/agent.log
-              exit 1
-            fi
-            sleep 1
-          done
-          curl -fsS http://127.0.0.1:8080/api/info
-          echo
-          elapsed=$(( $(date +%s) - JOB_START ))
-          echo "boot to ready: ${elapsed}s"
-          echo "boot to ready: ${elapsed}s" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Join the tailnet (OAuth client)
         if: ${{ env.TS_OAUTH_CLIENT_ID != '' }}
@@ -157,8 +117,8 @@ jobs:
         run: |
           # The Tailscale action points the primary service at 100.100.100.100
           # even with --accept-dns=false. The tailnet has no global nameservers,
-          # so without this both the ACME request below and any GitHub API call
-          # fail with "no such host".
+          # so without this the ACME request below and any GitHub API call fail
+          # with "no such host".
           sudo networksetup -setdnsservers Ethernet Empty || true
           sudo networksetup -setsearchdomains Ethernet Empty || true
           networksetup -getdnsservers Ethernet || true
@@ -188,38 +148,64 @@ jobs:
             exit 1
           fi
           sudo "$TS" serve status
+          echo "stream: https://${name}/"
+          echo "### Open https://${name}/" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Start the agent, verify and keep streaming
+        run: |
+          set -euo pipefail
+          export DYLD_FALLBACK_LIBRARY_PATH="/Library/Frameworks/GStreamer.framework/Versions/1.0/lib"
+          export GST_PLUGIN_SYSTEM_PATH="/Library/Frameworks/GStreamer.framework/Versions/1.0/lib/gstreamer-1.0"
+
+          cd "${AGENT_DIR}"
+          ./osib-agent --bind 127.0.0.1:8080 --allow-input=true \
+            > /tmp/agent.log 2>&1 &
+          agent_pid=$!
+          for _ in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:8080/healthz > /dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            if ! kill -0 "$agent_pid" 2>/dev/null; then
+              echo "::error::agent exited during startup"
+              tail -n 120 /tmp/agent.log
+              exit 1
+            fi
+            sleep 1
+          done
+          if [ "${ready:-0}" != 1 ]; then
+            echo "::error::agent did not become ready"
+            tail -n 120 /tmp/agent.log
+            exit 1
+          fi
+
+          curl -fsS http://127.0.0.1:8080/api/info
+          echo
+          elapsed=$(( $(date +%s) - JOB_START ))
+          echo "boot to ready: ${elapsed}s"
+          echo "boot to ready: ${elapsed}s" >> "$GITHUB_STEP_SUMMARY"
+
           # The runner does not accept tailnet DNS, so resolve the node name
           # through its tailnet IP instead of the system resolver.
+          TS=$(command -v tailscale || echo /usr/local/bin/tailscale)
+          name=$(sudo "$TS" status --json | python3 -c \
+            'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')
           ip=$("$TS" ip -4 | head -1)
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if curl -fsS --max-time 5 --resolve "${name}:443:${ip}" "https://${name}/healthz" > /dev/null; then break; fi
             sleep 1
           done
           curl -fsS --max-time 10 --resolve "${name}:443:${ip}" "https://${name}/healthz"
           echo
-          echo "stream: https://${name}/"
-          echo "### Open https://${name}/" >> "$GITHUB_STEP_SUMMARY"
+          echo "served over HTTPS: https://${name}/"
 
-      - name: End-to-end check through Chrome
-        continue-on-error: true
-        env:
-          CHROME_PATH: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
-          CDP_PORT: "9223"
-        run: |
-          set -euo pipefail
-          if ! node -e 'process.exit(process.versions.node.split(".")[0] >= 22 ? 0 : 1)'; then
-            echo "node $(node --version) is too old for the e2e script (needs 22+)"
-            exit 1
-          fi
+          export CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+          export CDP_PORT=9223
           mkdir -p /tmp/e2e
-          node web/e2e/agent-smoke.mjs --url http://127.0.0.1:8080 --out /tmp/e2e || {
-            echo "::error::end-to-end check failed"
-            tail -n 150 /tmp/agent.log
-            exit 1
-          }
+          node --version
+          node web/e2e/agent-smoke.mjs --url http://127.0.0.1:8080 --out /tmp/e2e
+          echo "e2e: passed"
 
-      - name: Keep streaming
-        run: |
           echo "streaming for ${MINUTES}m"
           sleep $(( MINUTES * 60 ))
 
