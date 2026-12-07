@@ -355,6 +355,13 @@ jobs:
           grep -E "capsfilter|caps filter|intersect:|Encoder filter|not-negotiated|codec-parser" /tmp/agent.log | tail -n 120 || true
           echo "--- agent log (tail) ---"; tail -n 120 /tmp/agent.log || true
 
+      - name: Collect logs for the artifact
+        if: always()
+        run: |
+          mkdir -p e2e-artifacts
+          cp /tmp/agent.log e2e-artifacts/agent.log || true
+          cp /tmp/xvfb.log e2e-artifacts/xvfb.log || true
+
       - name: Upload end-to-end artifacts
         if: always()
         uses: actions/upload-artifact@v7
