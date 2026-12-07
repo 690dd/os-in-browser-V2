@@ -95,10 +95,11 @@ jobs:
 
       - name: Start the desktop session
         run: |
-          # A visible, maximised window gives the viewer something to click and
-          # type into; the end-to-end test clicks the centre of the screen.
-          Start-Process cmd.exe -ArgumentList "/k", "title OS in Browser" -WindowStyle Maximized
-          Start-Sleep -Seconds 2
+          # Notepad is maximised so the viewer has an unmistakable place to
+          # click and type: keystrokes show up as text in the captured desktop.
+          Start-Process notepad.exe -WindowStyle Maximized
+          Start-Sleep -Seconds 3
+          (Get-Process notepad).MainWindowTitle
 
       - name: Join the tailnet (OAuth client)
         if: ${{ env.TS_OAUTH_CLIENT_ID != '' }}
@@ -149,7 +150,7 @@ jobs:
 
           $agent = Start-Process -FilePath "$env:AGENT_DIR\osib-agent.exe" `
             -ArgumentList "--bind", "127.0.0.1:8080", "--allow-input=true" `
-            -WorkingDirectory $env:AGENT_DIR -PassThru `
+            -WorkingDirectory $env:AGENT_DIR -PassThru -WindowStyle Hidden `
             -RedirectStandardOutput "$env:AGENT_DIR\agent.out.log" `
             -RedirectStandardError "$env:AGENT_DIR\agent.err.log"
 
