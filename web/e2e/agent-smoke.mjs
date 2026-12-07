@@ -65,6 +65,9 @@ const chrome = spawn(
     "--disable-gpu",
     "--hide-scrollbars",
     "--autoplay-policy=no-user-gesture-required",
+    // Chrome 158 obfuscates host candidates with an mDNS name. The runner has
+    // no mDNS resolver, so libnice fails to resolve it and ICE never connects.
+    "--disable-features=WebRtcHideLocalIpsWithMdns",
     "--remote-debugging-port=" + CDP_PORT,
     `--user-data-dir=${profile}`,
     "about:blank",
