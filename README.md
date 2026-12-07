@@ -236,13 +236,18 @@ sleep infinity
 ```
 
 A packaged [`stream.yml`](.github/workflows/stream.yml) workflow does the above
-on `workflow_dispatch`: it downloads the release binary (falling back to a
-source build), starts `Xvfb` + `openbox` + `xterm`, joins the tailnet as an
-ephemeral `osib-<run id>` node and serves the client, then keeps the job alive.
-It requires a repository secret `TS_AUTHKEY` (an ephemeral, tagged Tailscale
-auth key) and prints the URL in the step summary. The ready path from the old
-project, Cloudflare Tunnel, is deliberately not used: it adds an HTTP hop
-between the browser and the media.
+on `workflow_dispatch` for Linux runners: it downloads the release binary
+(falling back to a source build), starts `Xvfb` + `openbox` + `xterm`, joins the
+tailnet as an ephemeral `osib-<run id>` node and serves the client, then keeps
+the job alive. It requires a repository secret `TS_AUTHKEY` (an ephemeral,
+tagged Tailscale auth key) and prints the URL in the step summary.
+
+A `dry_run: true` dispatch runs the same boot path without the tailnet. That
+path currently reaches agent-ready in about **34 s** from runner start on
+`ubuntu-26.04` (`v0.1.0`, 2026-12-07), including the package install, the
+release download and the desktop session. The ready path from the old project,
+Cloudflare Tunnel, is deliberately not used: it adds an HTTP hop between the
+browser and the media.
 
 ## Configuration
 
