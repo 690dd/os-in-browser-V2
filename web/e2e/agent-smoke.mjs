@@ -10,6 +10,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -149,10 +150,47 @@ class Cdp {
   }
 }
 
+// Chrome's DevTools HTTP endpoint closes idle keep-alive sockets, which makes
+// undici's `fetch` fail with "fetch failed" between two quick requests. Use a
+// one-shot connection per call so the e2e driver never races the browser.
+function cdpRequest(path, method = "GET") {
+  return new Promise((resolve, reject) => {
+    const req = request(
+      {
+        host: "127.0.0.1",
+        port: CDP_PORT,
+        path,
+        method,
+        agent: false,
+        headers: { "content-length": 0 },
+      },
+      (res) => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk) => {
+          body += chunk;
+        });
+        res.on("end", () => {
+          if (res.statusCode !== 200) {
+            reject(new Error(`CDP ${path}: ${res.statusCode} ${body.slice(0, 200)}`));
+            return;
+          }
+          resolve(body);
+        });
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
+}
+
 async function cdpJson(path, method = "GET") {
-  const response = await fetch(`http://127.0.0.1:${CDP_PORT}${path}`, { method });
-  if (!response.ok) throw new Error(`CDP ${path}: ${response.status}`);
-  return response.json();
+  const body = await cdpRequest(path, method);
+  try {
+    return JSON.parse(body);
+  } catch {
+    throw new Error(`CDP ${path}: expected JSON, got ${body.slice(0, 200)}`);
+  }
 }
 
 const report = (name, value) => console.log(`${name}: ${JSON.stringify(value)}`);
@@ -165,14 +203,15 @@ async function main() {
   );
   report("browser", version.Browser);
 
-  const target = await cdpJson(
-    `/json/new?${encodeURIComponent(`${BASE}/`)}`,
-    "PUT",
+  const target = await waitFor(
+    () => cdpJson(`/json/new?${encodeURIComponent(`${BASE}/`)}`, "PUT"),
+    20_000,
+    "new tab",
   );
-  for (const other of await cdpJson("/json/list")) {
+  for (const other of await waitFor(() => cdpJson("/json/list"), 10_000, "tab list")) {
     if (other.type === "page" && other.id !== target.id && other.url === "about:blank") {
       // This endpoint answers with plain text, not JSON.
-      await fetch(`http://127.0.0.1:${CDP_PORT}/json/close/${other.id}`);
+      await cdpRequest(`/json/close/${other.id}`).catch(() => {});
     }
   }
   const page = new Cdp(target.webSocketDebuggerUrl);
