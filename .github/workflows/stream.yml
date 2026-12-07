@@ -148,14 +148,37 @@ jobs:
           hostname: osib-${{ github.run_id }}
           args: --ephemeral
 
+      - name: Check tailnet HTTPS certificates
+        if: ${{ !inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          name=$(sudo tailscale status --json | python3 -c \
+            'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')
+          if ! timeout 120 sudo tailscale cert --cert-file /tmp/osib.crt --key-file /tmp/osib.key "$name"; then
+            echo "::error::The tailnet cannot issue HTTPS certificates for ${name}. Enable HTTPS certificates in the Tailscale admin console under DNS, then retry. WebRTC needs a secure context, so plain HTTP is not an alternative."
+            exit 1
+          fi
+
       - name: Serve the client
         if: ${{ !inputs.dry_run }}
         run: |
           set -euo pipefail
-          sudo tailscale serve --bg --https=443 http://127.0.0.1:8080
-          sudo tailscale serve status
           name=$(sudo tailscale status --json | python3 -c \
             'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')
+          # Refuse to hang: without HTTPS certificates enabled for the tailnet,
+          # serve waits indefinitely for a certificate that will never arrive.
+          if ! timeout 90 sudo tailscale serve --yes --bg --https=443 http://127.0.0.1:8080; then
+            echo "::error::tailscale serve failed. If it mentions TLS certs, enable HTTPS certificates (admin console -> DNS) for the tailnet."
+            sudo tailscale serve status || true
+            exit 1
+          fi
+          sudo tailscale serve status
+          for i in $(seq 1 30); do
+            if curl -fsS "https://${name}/healthz" > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS "https://${name}/healthz"
+          echo
           echo "stream: https://${name}/"
           echo "### Open https://${name}/" >> "$GITHUB_STEP_SUMMARY"
 
