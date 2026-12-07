@@ -76,17 +76,13 @@ jobs:
       - name: Start the desktop session
         run: |
           set -euo pipefail
-          # The GUI session already runs Finder and the Dock; open a terminal,
-          # fill the 1024x768 screen with it, and prove capture works.
+          # The GUI session already runs Finder and the Dock; open a terminal
+          # and prove capture works.
+          #
+          # No AppleScript: `do script` needs Apple Events control, which shows a
+          # TCC consent dialog nobody can answer on a hosted runner.
           open -a Terminal
-          sleep 3
-          osascript <<'APPLESCRIPT' || true
-          tell application "Terminal"
-            do script "clear" in front window
-            set bounds of front window to {0, 25, 1024, 768}
-          end tell
-          APPLESCRIPT
-          sleep 1
+          sleep 4
           screencapture -x /tmp/desktop.png
           sips -g pixelWidth -g pixelHeight /tmp/desktop.png
           echo "### macOS desktop" >> "$GITHUB_STEP_SUMMARY"
