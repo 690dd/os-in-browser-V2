@@ -10,6 +10,40 @@ listens on loopback; Tailscale Serve terminates TLS and proxies to it.
 - HTTPS certificates enabled for the tailnet (the default for
   `*.ts.net` names).
 
+## Streaming a GitHub Actions runner
+
+The primary target is a runner, not a workstation. `.github/workflows/stream.yml`
+does the whole deployment on `workflow_dispatch`:
+
+1. installs the display and GStreamer runtime packages,
+2. downloads the Linux release asset (or builds from source if none exists),
+3. starts `Xvfb`, `openbox` and a terminal,
+4. starts the agent on `:99`,
+5. joins the tailnet as `osib-<run id>` with `--ephemeral`,
+6. runs `tailscale serve --bg --https=443 http://127.0.0.1:8080`,
+7. prints the `https://…ts.net/` URL in the step summary.
+
+Requirements and behaviour:
+
+- A repository secret `TS_AUTHKEY` holding an **ephemeral, tagged** auth key
+  (or a Tailscale OAuth client passed to the same action inputs). Create the
+  key in the admin console with `tag:osib-runner` so an ACL can scope it.
+- The node is ephemeral: it disappears from the tailnet when the job ends, so a
+  stale machine list cannot accumulate.
+- `dry_run: true` runs steps 1–4 only, which is how the boot time is measured
+  without touching the tailnet.
+- The job stops after `minutes` (default 60). Re-dispatch to get a new runner.
+
+Scope access with a grant such as:
+
+```jsonc
+{
+  "grants": [
+    { "src": ["autogroup:member"], "dst": ["tag:osib-runner"], "ip": ["tcp:443"] }
+  ]
+}
+```
+
 ## Start the agent
 
 ```bash
@@ -98,6 +132,13 @@ for the host to provision the certificate, or enable HTTPS in the admin console.
 - Confirm both devices are on the same tailnet: `tailscale status`.
 - Check that the tailnet policy allows the connection.
 - Confirm the URL uses the `ts.net` name, not `localhost`.
+
+### Video is black on Linux
+
+`ximagesrc` captures the contents of mapped windows, not the root background
+pixmap. A bare `Xvfb` screen with only `xsetroot` therefore streams black. Start
+a window manager and at least one client window before the agent, as
+`stream.yml` does (`openbox` + `xterm`).
 
 ### Video is black on macOS
 
