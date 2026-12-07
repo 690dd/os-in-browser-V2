@@ -25,8 +25,8 @@ build an agent, and the session is one viewer over Tailscale Serve.
 - [x] Packaged `stream.yml` (`workflow_dispatch`: display session, prebuilt
       agent, ephemeral tailnet node, `tailscale serve`)
 - [x] Boot time measurement, job start → first frame (30 s to ready, 3.5 s cold
-      navigation to first frame on `ubuntu-26.04`; 107 s on `windows-latest`,
-      67 s on `macos-latest`)
+      navigation to first frame on `ubuntu-26.04`; about 95 s on
+      `windows-latest` and 62 s on `macos-latest`)
 - [x] First tagged release (`v0.1.0`)
 
 Known M0 limitations:

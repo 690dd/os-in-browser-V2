@@ -104,7 +104,7 @@ The two halves are tested independently, without shipping an Electron client:
   bar moved it, and Enter reached the rendered frame 368 ms after dispatch;
   screenshots of each step were captured from Brave.
 - **Windows runner** — a `stream-windows.yml` dispatch on `windows-latest`
-  reached agent-ready in **107 s**, including the GStreamer runtime install, the
+  reached agent-ready in **95 s**, including the GStreamer runtime install, the
   release download, the tailnet join and the HTTPS certificate. GitHub runs the
   job in session 2 with `explorer.exe`, not session 0, so
   `d3d11screencapturesrc` negotiated 1024×768 BGRA on the Microsoft Basic Render
@@ -112,7 +112,7 @@ The two halves are tested independently, without shipping an Electron client:
   245 ms round trip over DERP. Clicking moved the desktop pointer and typing
   appeared in Notepad; both steps were captured from Brave.
 - **macOS runner** — a `stream-macos.yml` dispatch on `macos-latest` (arm64)
-  reached agent-ready in **67 s**. The logged-in GUI session (Finder, Dock) was
+  reached agent-ready in **62 s**. The logged-in GUI session (Finder, Dock) was
   captured at 1024×768, the client in Brave decoded it at 60 fps with a 175 ms
   round trip, and typing `clear; echo osib-macos input ok; uname -sm` into
   Terminal produced the output in the stream. The GStreamer macOS package ships

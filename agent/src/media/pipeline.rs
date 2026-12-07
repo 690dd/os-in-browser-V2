@@ -212,10 +212,7 @@ fn pin_x264_baseline(webrtcsink: &gst::Element) {
     webrtcsink.connect("encoder-setup", false, |values| {
         let encoder = values.get(2).and_then(|value| value.get::<gst::Element>().ok())?;
 
-        if encoder
-            .factory()
-            .is_some_and(|factory| factory.name().as_str() == "x264enc")
-        {
+        if encoder.factory().is_some_and(|factory| factory.name().as_str() == "x264enc") {
             encoder.set_property_from_str("profile", "constrained-baseline");
         }
 

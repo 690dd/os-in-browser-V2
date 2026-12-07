@@ -116,6 +116,9 @@ back to `gdiscreencapsrc`. Both are part of the GStreamer Windows bundles.
    or the packaged app that launches the agent. Without them, capture is black
    and input is ignored.
 
+5. The official installer ships `x264enc` but no `vtenc_h264`, so start the
+   agent with `--codecs h264` to stream H.264 instead of falling back to VP8.
+
 ## Client
 
 ```bash
