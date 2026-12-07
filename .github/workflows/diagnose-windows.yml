@@ -1,0 +1,106 @@
+name: Windows capture diagnostic
+
+# Why did gst-launch report success but leave no PNGs? This workflow separates
+# filesystem writes from screen capture and keeps verbose logs as artifacts.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    name: Windows capture diagnostic
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Install GStreamer runtime
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "1.28.9"
+          $base = "https://gstreamer.freedesktop.org/data/pkg/windows/$version/msvc"
+          $root = "C:\gstreamer\1.0\msvc_x86_64"
+          Invoke-WebRequest "$base/gstreamer-1.0-msvc-x86_64-$version.exe" -OutFile "$env:TEMP\gstreamer.exe"
+          Start-Process -FilePath "$env:TEMP\gstreamer.exe" `
+            -ArgumentList "/TYPE=runtime", "/DIR=$root", "/ALLUSERS", "/VERYSILENT", "/NORESTART" -Wait
+          "GST_PLUGIN_SYSTEM_PATH=$root\lib\gstreamer-1.0" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "$root\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - name: Inventory elements
+        run: |
+          $root = "C:\gstreamer\1.0\msvc_x86_64"
+          foreach ($element in "gdiscreencapsrc", "d3d11screencapturesrc", "d3d11convert", "d3d11download", "pngenc", "filesink", "videoconvert", "avfvideosrc") {
+            & "$root\bin\gst-inspect-1.0.exe" $element *> $null
+            "{0,-24} {1}" -f $element, $(if ($LASTEXITCODE -eq 0) { "present" } else { "MISSING" })
+          }
+          & "$root\bin\gst-inspect-1.0.exe" gdiscreencapsrc 2>&1 | Select-Object -First 40
+
+      - name: Filesystem sanity
+        run: |
+          $root = "C:\gstreamer\1.0\msvc_x86_64"
+          $dir = "C:\probe2"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          & "$root\bin\gst-launch-1.0.exe" -v videotestsrc num-buffers=1 `
+            ! video/x-raw,width=320,height=240 `
+            ! filesink location="$dir\test.raw" *> "$dir\test.log"
+          "exit=$LASTEXITCODE exists=$(Test-Path "$dir\test.raw") size=$(if (Test-Path "$dir\test.raw") { (Get-Item "$dir\test.raw").Length } else { 0 })"
+          Get-Content "$dir\test.log" | Select-Object -First 30
+
+      - name: Capture with GDI
+        run: |
+          $root = "C:\gstreamer\1.0\msvc_x86_64"
+          $dir = "C:\probe2"
+          & "$root\bin\gst-launch-1.0.exe" -v gdiscreencapsrc num-buffers=1 `
+            ! videoconvert ! pngenc ! filesink location="$dir\gdi.png" *> "$dir\gdi.log"
+          "exit=$LASTEXITCODE exists=$(Test-Path "$dir\gdi.png")"
+          Get-Content "$dir\gdi.log" | Select-Object -First 40
+
+      - name: Capture with D3D11
+        run: |
+          $root = "C:\gstreamer\1.0\msvc_x86_64"
+          $dir = "C:\probe2"
+          & "$root\bin\gst-launch-1.0.exe" -v d3d11screencapturesrc num-buffers=1 `
+            ! d3d11convert ! d3d11download ! videoconvert `
+            ! pngenc ! filesink location="$dir\d3d11.png" *> "$dir\d3d11.log"
+          "exit=$LASTEXITCODE exists=$(Test-Path "$dir\d3d11.png")"
+          Get-Content "$dir\d3d11.log" | Select-Object -First 60
+
+      - name: Capture with a visible window
+        run: |
+          $root = "C:\gstreamer\1.0\msvc_x86_64"
+          $dir = "C:\probe2"
+          Start-Process notepad
+          Start-Sleep -Seconds 4
+          & "$root\bin\gst-launch-1.0.exe" -v d3d11screencapturesrc num-buffers=1 `
+            ! d3d11convert ! d3d11download ! videoconvert `
+            ! pngenc ! filesink location="$dir\d3d11-notepad.png" *> "$dir\d3d11-notepad.log"
+          "exit=$LASTEXITCODE"
+          Get-ChildItem $dir | ForEach-Object { "{0} {1}" -f $_.Name, $_.Length }
+          Add-Type -AssemblyName System.Drawing
+          foreach ($file in Get-ChildItem "$dir\*.png") {
+            try {
+              $bmp = [System.Drawing.Bitmap]::FromFile($file.FullName)
+              $sum = 0.0; $sum2 = 0.0; $n = 0
+              for ($y = 0; $y -lt $bmp.Height; $y += 11) {
+                for ($x = 0; $x -lt $bmp.Width; $x += 11) {
+                  $c = $bmp.GetPixel($x, $y)
+                  $v = ($c.R + $c.G + $c.B) / 3.0
+                  $sum += $v; $sum2 += $v * $v; $n++
+                }
+              }
+              $mean = $sum / $n
+              $sd = [math]::Sqrt([math]::Max(0, $sum2 / $n - $mean * $mean))
+              "{0} {1}x{2} mean={3:N1} sd={4:N1}" -f $file.Name, $bmp.Width, $bmp.Height, $mean, $sd
+              $bmp.Dispose()
+            } catch { "$($file.Name): $($_.Exception.Message)" }
+          }
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-capture-diagnostic
+          path: C:\probe2
+          if-no-files-found: warn
