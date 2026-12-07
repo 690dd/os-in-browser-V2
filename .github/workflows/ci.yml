@@ -285,8 +285,19 @@ jobs:
           node-version: "22"
 
       - name: Start the agent under Xvfb
+        env:
+          GST_DEBUG: "3"
         run: |
           set -euo pipefail
+          gst-inspect-1.0 --version
+          for element in ximagesrc webrtcbin nicesrc vp8enc vp9enc rtpgccbwe; do
+            if gst-inspect-1.0 "$element" > /dev/null 2>&1; then
+              echo "found $element"
+            else
+              echo "missing $element"
+            fi
+          done
+
           mkdir -p /tmp/osib
           tar -xzf agent-artifact/*.tar.gz -C /tmp/osib
 
@@ -336,7 +347,10 @@ jobs:
 
       - name: Agent log
         if: failure()
-        run: cat /tmp/agent.log
+        run: |
+          echo "--- xvfb ---"; cat /tmp/xvfb.log || true
+          echo "--- listeners ---"; ss -ltnp || true
+          echo "--- agent log (tail) ---"; tail -n 200 /tmp/agent.log || true
 
       - name: Upload end-to-end artifacts
         if: always()

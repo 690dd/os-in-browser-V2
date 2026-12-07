@@ -59,9 +59,26 @@ impl PipelineHandle {
             info!(source = %audio_description, "audio capture configured");
         }
 
-        pipeline
-            .set_state(gst::State::Playing)
-            .context("failed to start the GStreamer pipeline")?;
+        if let Err(state) = pipeline.set_state(gst::State::Playing) {
+            // `set_state` only says "element failed to change state"; the bus
+            // carries the actual reason (missing element, display error, ...).
+            let detail = pipeline.bus().and_then(|bus| {
+                let mut detail = None;
+                while let Some(message) = bus.timed_pop(gst::ClockTime::from_mseconds(200)) {
+                    if let gst::MessageView::Error(error) = message.view() {
+                        detail = Some(format!("{} ({:?})", error.error(), error.debug()));
+                        break;
+                    }
+                }
+                detail
+            });
+            let _ = pipeline.set_state(gst::State::Null);
+
+            return Err(state).context(match detail {
+                Some(detail) => format!("failed to start the GStreamer pipeline: {detail}"),
+                None => "failed to start the GStreamer pipeline".to_string(),
+            });
+        }
 
         let handle = Self { pipeline, stopped: Arc::new(AtomicBool::new(false)) };
         handle.spawn_bus_watch();
