@@ -405,7 +405,12 @@ async function main() {
       const track = v.srcObject.getVideoTracks()[0];
       const processor = new MediaStreamTrackProcessor({ track });
       const reader = processor.readable.getReader();
-      const { value: frame } = await reader.read();
+      const { value: frame } = await Promise.race([
+        reader.read(),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error("no decoded frame within 3s")), 3000),
+        ),
+      ]);
       const fc = document.createElement("canvas");
       fc.width = frame.displayWidth;
       fc.height = frame.displayHeight;
