@@ -1,0 +1,206 @@
+name: Probe runner desktop
+
+# Answers one question per runner: is there a capturable desktop, and can the
+# agent's video source read it? Artifacts contain the captures and diagnostics.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows desktop probe
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Sessions and desktop state
+        continue-on-error: true
+        run: |
+          "== whoami =="; whoami
+          "== current session =="; [System.Diagnostics.Process]::GetCurrentProcess().SessionId
+          "== query session =="; query session
+          "== explorer =="; Get-Process explorer -ErrorAction SilentlyContinue | Select-Object Id,SessionId,ProcessName | Format-Table -AutoSize | Out-String
+          "== user interactive =="; [Environment]::UserInteractive
+          "== agent process session =="; (Get-Process -Id $PID).SessionId
+
+      - name: Install GStreamer
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "1.28.9"
+          $base = "https://gstreamer.freedesktop.org/data/pkg/windows/$version/msvc"
+          $root = "C:\gstreamer\1.0\msvc_x86_64"
+          Invoke-WebRequest "$base/gstreamer-1.0-msvc-x86_64-$version.exe" -OutFile "$env:TEMP\gstreamer.exe"
+          Start-Process -FilePath "$env:TEMP\gstreamer.exe" `
+            -ArgumentList "/TYPE=devel", "/DIR=$root", "/ALLUSERS", "/VERYSILENT", "/NORESTART" -Wait
+          "GST_PLUGIN_SYSTEM_PATH=$root\lib\gstreamer-1.0" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "$root\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+          Get-Command gst-launch-1.0
+
+      - name: Capture the current session
+        continue-on-error: true
+        run: |
+          New-Item -ItemType Directory -Force C:\probe | Out-Null
+          gst-launch-1.0 -q gdiscreencapsrc num-buffers=1 ! videoconvert ! pngenc ! filesink location=C:\probe\gdi-current.png
+          "gdi exit: $LASTEXITCODE"
+          gst-launch-1.0 -q d3d11screencapturesrc num-buffers=1 ! d3d11convert ! d3d11download ! videoconvert ! pngenc ! filesink location=C:\probe\d3d11-current.png
+          "d3d11 exit: $LASTEXITCODE"
+          Start-Process notepad
+          Start-Sleep -Seconds 3
+          gst-launch-1.0 -q gdiscreencapsrc num-buffers=1 ! videoconvert ! pngenc ! filesink location=C:\probe\gdi-notepad.png
+          "gdi+notepad exit: $LASTEXITCODE"
+          Get-ChildItem C:\probe | Format-Table Name,Length
+
+      - name: Capture the interactive session via PsExec
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = "Stop"
+          Invoke-WebRequest "https://download.sysinternals.com/files/PSTools.zip" -OutFile "$env:TEMP\pstools.zip"
+          Expand-Archive "$env:TEMP\pstools.zip" -DestinationPath "$env:TEMP\pstools" -Force
+
+          $sid = (Get-Process explorer -ErrorAction SilentlyContinue | Select-Object -First 1).SessionId
+          if (-not $sid) {
+            foreach ($line in (query session)) {
+              if ($line -match "^\s*>?\s*(console|rdp-tcp#\d+)\s+\S+\s+(\d+)\s+Active") {
+                $sid = [int]$matches[2]
+              }
+            }
+          }
+          "interactive session id: $sid"
+          if (-not $sid) { throw "no active interactive session" }
+
+          $root = "C:\gstreamer\1.0\msvc_x86_64"
+          @"
+          @echo off
+          set PATH=$root\bin;%PATH%
+          set GST_PLUGIN_SYSTEM_PATH=$root\lib\gstreamer-1.0
+          start notepad
+          timeout /t 4 /nobreak >nul
+          gst-launch-1.0 -q gdiscreencapsrc num-buffers=1 ! videoconvert ! pngenc ! filesink location=C:\probe\gdi-session.png
+          gst-launch-1.0 -q d3d11screencapturesrc num-buffers=1 ! d3d11convert ! d3d11download ! videoconvert ! pngenc ! filesink location=C:\probe\d3d11-session.png
+          "@ | Set-Content -Encoding ascii C:\probe\session-capture.bat
+
+          & "$env:TEMP\pstools\PsExec64.exe" -accepteula -nobanner -i $sid -s -d C:\probe\session-capture.bat
+          Start-Sleep -Seconds 15
+          Get-ChildItem C:\probe | Format-Table Name,Length
+
+      - name: Analyse captures
+        continue-on-error: true
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          foreach ($file in Get-ChildItem C:\probe\*.png) {
+            try {
+              $bmp = [System.Drawing.Bitmap]::FromFile($file.FullName)
+              $sum = 0.0; $sum2 = 0.0; $n = 0
+              for ($y = 0; $y -lt $bmp.Height; $y += 13) {
+                for ($x = 0; $x -lt $bmp.Width; $x += 13) {
+                  $c = $bmp.GetPixel($x, $y)
+                  $v = ($c.R + $c.G + $c.B) / 3.0
+                  $sum += $v; $sum2 += $v * $v; $n++
+                }
+              }
+              $mean = $sum / $n
+              $sd = [math]::Sqrt([math]::Max(0, $sum2 / $n - $mean * $mean))
+              "{0} {1}x{2} mean={3:N1} sd={4:N1}" -f $file.Name, $bmp.Width, $bmp.Height, $mean, $sd
+              $bmp.Dispose()
+            } catch { "$($file.Name): $($_.Exception.Message)" }
+          }
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-desktop-probe
+          path: C:\probe
+          if-no-files-found: warn
+
+  macos:
+    name: macOS desktop probe
+    runs-on: macos-latest
+    steps:
+      - name: Session and display state
+        continue-on-error: true
+        run: |
+          set -x
+          id
+          who
+          csrutil status || true
+          system_profiler SPDisplaysDataType | head -40 || true
+          launchctl print "gui/$(id -u)" | head -30 || true
+          osascript -e 'tell application "Finder" to get name of every process' 2>&1 | head -5 || true
+
+      - name: Install GStreamer runtime
+        run: |
+          set -euo pipefail
+          version=1.28.9
+          base="https://gstreamer.freedesktop.org/data/pkg/osx/$version"
+          curl -fL "$base/gstreamer-1.0-$version-universal.pkg" -o /tmp/gstreamer.pkg
+          sudo installer -pkg /tmp/gstreamer.pkg -target /
+
+      - name: Native screenshot
+        continue-on-error: true
+        run: |
+          mkdir -p /tmp/probe
+          ( screencapture -x /tmp/probe/native.png & echo $! > /tmp/probe/pid; sleep 15; kill "$(cat /tmp/probe/pid)" 2>/dev/null || true )
+          ls -l /tmp/probe || true
+          sips -g pixelWidth -g pixelHeight /tmp/probe/native.png || true
+
+      - name: GStreamer screen capture
+        continue-on-error: true
+        run: |
+          framework=/Library/Frameworks/GStreamer.framework/Versions/1.0
+          export GST_PLUGIN_SYSTEM_PATH="$framework/lib/gstreamer-1.0"
+          export DYLD_FALLBACK_LIBRARY_PATH="$framework/lib"
+          ( "$framework/bin/gst-launch-1.0" -q avfvideosrc capture-screen=true num-buffers=1 \
+              ! videoconvert ! pngenc ! filesink location=/tmp/probe/avf.png \
+              & echo $! > /tmp/probe/gst.pid; sleep 20; kill "$(cat /tmp/probe/gst.pid)" 2>/dev/null || true )
+          ls -l /tmp/probe || true
+
+      - name: Analyse captures
+        continue-on-error: true
+        run: |
+          for png in /tmp/probe/*.png; do
+            [ -f "$png" ] || continue
+            bmp="${png%.png}.bmp"
+            sips -s format bmp "$png" --out "$bmp" >/dev/null 2>&1 || continue
+            python3 - "$bmp" <<'PY'
+          import struct, sys
+          data = open(sys.argv[1], "rb").read()
+          off = struct.unpack_from("<I", data, 10)[0]
+          w = struct.unpack_from("<i", data, 18)[0]
+          h = struct.unpack_from("<i", data, 22)[0]
+          bpp = struct.unpack_from("<H", data, 28)[0] // 8
+          row = ((w * bpp + 3) // 4) * 4
+          total = 0.0
+          total2 = 0.0
+          n = 0
+          for y in range(0, min(abs(h), 900), 17):
+              base = off + y * row
+              for x in range(0, min(w, 1600), 17):
+                  i = base + x * bpp
+                  v = (data[i] + data[i + 1] + data[i + 2]) / 3.0
+                  total += v
+                  total2 += v * v
+                  n += 1
+          mean = total / max(n, 1)
+          sd = (max(0.0, total2 / max(n, 1) - mean * mean)) ** 0.5
+          print(f"{sys.argv[1]} {w}x{abs(h)} mean={mean:.1f} sd={sd:.1f}")
+          PY
+          done
+
+      - name: TCC screen-capture grants
+        continue-on-error: true
+        run: |
+          for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
+            echo "== $db"
+            sudo sqlite3 "$db" "select service, client, auth_value from access where service like '%ScreenCapture%' or service like '%ScreenRecording%';" 2>&1 | head -20
+          done
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: macos-desktop-probe
+          path: /tmp/probe
+          if-no-files-found: warn
