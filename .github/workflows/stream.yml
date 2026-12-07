@@ -37,7 +37,9 @@ jobs:
       RESOLUTION: ${{ inputs.resolution }}
       MINUTES: ${{ inputs.minutes }}
       TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-      TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+      # Accept both the action's documented name and the name used in the docs.
+      TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET || secrets.TS_OAUTH_CLIENT_SECRET }}
+      TS_OAUTH_CLIENT_SECRET: ${{ secrets.TS_OAUTH_CLIENT_SECRET }}
       TS_AUTHKEY: ${{ secrets.TS_AUTHKEY }}
       AGENT_DIR: /tmp/osib
     steps:
@@ -49,6 +51,10 @@ jobs:
       - name: Require a tailnet credential
         if: ${{ !inputs.dry_run }}
         run: |
+          echo "credential presence: client-id=$([ -n "${TS_OAUTH_CLIENT_ID}" ] && echo set || echo missing)" \
+               "secret=$([ -n "${TS_OAUTH_SECRET}" ] && echo set || echo missing)" \
+               "client-secret=$([ -n "${TS_OAUTH_CLIENT_SECRET}" ] && echo set || echo missing)" \
+               "authkey=$([ -n "${TS_AUTHKEY}" ] && echo set || echo missing)"
           if { [ -z "${TS_OAUTH_CLIENT_ID}" ] || [ -z "${TS_OAUTH_SECRET}" ]; } \
              && [ -z "${TS_AUTHKEY}" ]; then
             echo "::error::Add either TS_OAUTH_CLIENT_ID + TS_OAUTH_SECRET (OAuth client with the auth_keys scope) or TS_AUTHKEY (an ephemeral, tagged auth key)."
