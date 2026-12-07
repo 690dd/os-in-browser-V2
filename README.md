@@ -1,17 +1,22 @@
 # OS in Browser
 
-Stream a Windows, macOS, or Linux desktop to a browser tab over a private
-[Tailscale](https://tailscale.com/) network.
+Stream a GitHub Actions runner's desktop — Linux, Windows or macOS — to a
+browser tab over a private [Tailscale](https://tailscale.com/) network.
 
-The host runs a small Rust agent that captures the screen with
+This is v2 of the Cloudflare-tunnel bridge of the same name. The stream is
+WebRTC (GStreamer `webrtcsink` → `gstwebrtc-api`) instead of an HTTP tunnel,
+and the design goal is a short path from job start to first frame: prebuilt
+binaries, a minimal desktop session, and a direct WebRTC path over the tailnet.
+
+The runner runs a small Rust agent that captures the screen with
 [GStreamer](https://gstreamer.freedesktop.org/) and publishes it through
 `webrtcsink`. The browser is a static [SolidJS](https://www.solidjs.com/) app
 that consumes the stream with `gstwebrtc-api`. There is no Electron runtime, no
-native viewer, and no cloud relay: media goes browser ↔ host directly over
+native viewer, and no cloud relay: media goes browser ↔ runner directly over
 Tailscale.
 
 ```
-┌──────────────── host ────────────────┐        ┌──────── browser ────────┐
+┌─────────────── runner ───────────────┐        ┌──────── browser ────────┐
 │ ximagesrc / d3d11 / avfvideosrc      │        │ SolidJS client          │
 │        │                             │        │        │                │
 │        ▼                             │  P2P   │        ▼                │
@@ -48,8 +53,8 @@ checked locally against a mock signalling peer.
 | Native input backends (`x11rb`, Win32, CoreGraphics) | Planned | M1; replaces `enigo` |
 | Multi-monitor picker, hardware encoder pinning | Planned | M2 |
 | Multi-viewer, TURN fallback, packaging | Planned | M3 |
-| CI validation on Linux / Windows / macOS | Implemented | Builds, clippy, tests and packaged artifacts for all three |
-| End-to-end agent + browser test | Implemented | `e2e-linux` CI job: Xvfb → `ximagesrc` → `webrtcsink` → headless Chrome |
+| CI validation on Linux / Windows / macOS | Validated | Builds, clippy, tests and packaged artifacts for all three |
+| End-to-end agent + browser test | Validated | `e2e-linux`: Xvfb → `ximagesrc` → `webrtcsink` → headless Chrome, H.264 1440×900@60 |
 
 See [`docs/architecture.md`](docs/architecture.md) for the design and
 [`docs/roadmap.md`](docs/roadmap.md) for milestone details.
@@ -64,11 +69,15 @@ The two halves are tested independently, without shipping an Electron client:
   mouse/keyboard/wheel input over the control data channel, reported the
   decoded resolution back over `POST /api/viewport`, and letterboxed with
   pure black at 16:10, 1:1 and 21:9 viewports.
-- **Agent** — the `e2e-linux` CI job unpacks the release tarball, boots the
-  binary on a virtual X display, streams a real `ximagesrc` capture through
-  `webrtcsink`, and drives the shipped client in headless Chrome. It asserts
-  a live stream, advancing frames, the decoded colour matching the screen,
-  viewport round-tripping and pointer movement from a browser click.
+- **Agent** — the `e2e-linux` CI job unpacks the release tarball, starts it on a
+  virtual X display, streams a real `ximagesrc` capture through `webrtcsink`,
+  and drives the shipped client in headless Chrome (Chrome 158, H.264,
+  1440×900 at 60 fps). The fixture maps a full-screen X client window because
+  `ximagesrc` captures window contents, not the root background pixmap; a bare
+  Xvfb screen legitimately streams black. The job asserts a live stream,
+  advancing frames, the decoded pixel matching the screen colour within
+  encoding error, viewport round-tripping, and pointer movement from a browser
+  click.
 
 Not covered by automation yet: real desktop sessions (capture permissions on
 macOS, Windows monitor selection) and the Tailscale Serve hop. These need a
@@ -122,6 +131,11 @@ sudo apt install \
 
 Capture uses `ximagesrc`, so the agent must run inside an X11 session (a normal
 X11 desktop, or XWayland). Native Wayland capture is not implemented yet.
+
+`ximagesrc` reads the contents of mapped windows, not the root background
+pixmap, so that session must have at least one visible window. A headless
+runner with only `Xvfb` and a painted root streams black; start a window
+manager/desktop, or at least one full-screen client, before the agent.
 
 ### Windows
 
@@ -196,6 +210,39 @@ tailscale serve --https=443 off
 ```
 
 See [`docs/tailscale.md`](docs/tailscale.md) for details.
+
+### On a GitHub Actions runner
+
+The target deployment is a runner, not a workstation. The job needs to start a
+display, start the agent, join the tailnet and keep the job alive; each step
+adds to the time before the first frame, so the packaged form will download the
+release binary instead of building it.
+
+```bash
+# 1. runtime + display (pin the GStreamer 1.28 packages)
+sudo apt install -y --no-install-recommends xvfb xterm \
+  gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+  gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-x gstreamer1.0-nice
+
+# 2. a display with a real window, then the agent on it
+Xvfb :99 -screen 0 1440x900x24 &
+DISPLAY=:99 xterm -geometry 1440x900+0+0 -bg '#2b4a6f' -e sleep 3600 &
+DISPLAY=:99 ./osib-agent --bind 127.0.0.1:8080 &
+
+# 3. tailnet join + serve, then keep the job alive
+sudo tailscale up --authkey "$TS_AUTHKEY" --hostname osib-runner
+sudo tailscale serve --bg --https=443 http://127.0.0.1:8080
+sleep infinity
+```
+
+A packaged [`stream.yml`](.github/workflows/stream.yml) workflow does the above
+on `workflow_dispatch`: it downloads the release binary (falling back to a
+source build), starts `Xvfb` + `openbox` + `xterm`, joins the tailnet as an
+ephemeral `osib-<run id>` node and serves the client, then keeps the job alive.
+It requires a repository secret `TS_AUTHKEY` (an ephemeral, tagged Tailscale
+auth key) and prints the URL in the step summary. The ready path from the old
+project, Cloudflare Tunnel, is deliberately not used: it adds an HTTP hop
+between the browser and the media.
 
 ## Configuration
 

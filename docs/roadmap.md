@@ -6,8 +6,9 @@ explains the intent behind each milestone.
 
 ## M0 — Tailscale single-viewer desktop (current)
 
-Goal: a working remote desktop that a single person can use from a browser on
-their own tailnet.
+Goal: a GitHub Actions runner's desktop, streamed to one browser over the
+tailnet. The runner is the target host: Linux, Windows and macOS runners all
+build an agent, and the session is one viewer over Tailscale Serve.
 
 - [x] Rust agent, axum server, static client hosting
 - [x] GStreamer 1.28 capture and `webrtcsink`
@@ -20,7 +21,10 @@ their own tailnet.
 - [x] Black letterboxing and correct aspect ratio
 - [x] Decoded-resolution reporting for accurate pointer mapping
 - [x] Optional system audio
-- [ ] CI validation on all three runners
+- [x] CI validation on all three runners
+- [ ] Packaged `stream.yml` (`workflow_dispatch`: display session, prebuilt
+      agent, ephemeral tailnet node, `tailscale serve`)
+- [ ] Boot time measurement, job start → first frame
 - [ ] First tagged release
 
 Known M0 limitations:

@@ -1,0 +1,137 @@
+name: Stream runner
+
+# Boots a desktop on this runner, starts the agent on it, joins the tailnet and
+# serves the browser client. Media goes browser <-> runner directly over
+# Tailscale, so the only thing exposed is the HTTPS client on 127.0.0.1:8080.
+
+on:
+  workflow_dispatch:
+    inputs:
+      resolution:
+        description: Virtual screen size (WIDTHxHEIGHT)
+        default: 1440x900
+        required: false
+      minutes:
+        description: Minutes to keep the stream up (1-350)
+        default: "60"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stream-runner
+  cancel-in-progress: true
+
+jobs:
+  stream:
+    name: Stream this runner
+    runs-on: ubuntu-26.04
+    timeout-minutes: 355
+    env:
+      DISPLAY: ":99"
+      RESOLUTION: ${{ inputs.resolution }}
+      MINUTES: ${{ inputs.minutes }}
+      TS_AUTHKEY: ${{ secrets.TS_AUTHKEY }}
+      AGENT_DIR: /tmp/osib
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Require a tailnet auth key
+        run: |
+          if [ -z "${TS_AUTHKEY}" ]; then
+            echo "::error::Add a repository secret named TS_AUTHKEY (an ephemeral, tagged auth key)."
+            exit 1
+          fi
+
+      - name: Install display, runtime and Tailscale
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb xterm openbox x11-utils \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-x \
+            gstreamer1.0-nice gstreamer1.0-tools libxkbcommon0
+
+      - name: Fetch the packaged agent
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${AGENT_DIR}"
+          if gh release download --repo "${GITHUB_REPOSITORY}" \
+               --pattern '*linux*' --dir "${AGENT_DIR}" --clobber; then
+            echo "using the latest release asset"
+          else
+            echo "no release asset yet; building from source"
+            sudo apt-get install -y --no-install-recommends \
+              build-essential pkg-config libgstreamer1.0-dev \
+              libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev \
+              libnice-dev libx11-dev libxkbcommon-dev
+            npm --prefix web ci
+            npm --prefix web run build
+            cargo build --release -p osib-agent
+            target=$(rustc -vV | sed -n 's/^host: //p')
+            scripts/package.sh target/release/osib-agent "${target}" "${AGENT_DIR}"
+          fi
+          tar -xzf "${AGENT_DIR}"/*.tar.gz -C "${AGENT_DIR}"
+          rm -f "${AGENT_DIR}"/*.tar.gz
+          ls -l "${AGENT_DIR}"
+
+      - name: Start the desktop session
+        run: |
+          set -euo pipefail
+          Xvfb "${DISPLAY}" -screen 0 "${RESOLUTION}x24" -nolisten tcp \
+            > /tmp/xvfb.log 2>&1 &
+          sleep 1
+          openbox > /tmp/openbox.log 2>&1 &
+          xterm -geometry "${RESOLUTION}+0+0" -bg '#1b1d23' -fg '#e6e6e6' \
+            -e sleep infinity > /tmp/xterm.log 2>&1 &
+          sleep 2
+          xdpyinfo | grep -E 'dimensions|depth of root'
+
+      - name: Start the agent
+        run: |
+          set -euo pipefail
+          cd "${AGENT_DIR}"
+          ./osib-agent --bind 127.0.0.1:8080 --allow-input=true \
+            > /tmp/agent.log 2>&1 &
+          echo $! > /tmp/agent.pid
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8080/healthz > /dev/null; then
+              echo "agent ready after ${SECONDS}s"
+              break
+            fi
+            if ! kill -0 "$(cat /tmp/agent.pid)" 2>/dev/null; then
+              echo "::error::agent exited during startup"
+              tail -n 100 /tmp/agent.log
+              exit 1
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/api/info
+
+      - name: Join the tailnet
+        uses: tailscale/github-action@v3
+        with:
+          authkey: ${{ secrets.TS_AUTHKEY }}
+          args: --hostname=osib-${{ github.run_id }} --ephemeral
+
+      - name: Serve the client
+        run: |
+          set -euo pipefail
+          sudo tailscale serve --bg --https=443 http://127.0.0.1:8080
+          sudo tailscale serve status
+          name=$(tailscale status --json | python3 -c \
+            'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')
+          echo "stream: https://${name}/"
+          echo "### Open https://${name}/" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep streaming
+        run: |
+          echo "streaming for ${MINUTES}m (boot to ready: ${SECONDS}s total job time)"
+          sleep $(( MINUTES * 60 ))
+
+      - name: Agent log
+        if: always()
+        run: tail -n 200 /tmp/agent.log || true
