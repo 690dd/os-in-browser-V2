@@ -1,3 +1,24 @@
+export type CandidateType = "host" | "srflx" | "prflx" | "relay" | "unknown";
+export type TransportProtocol = "udp" | "tcp" | "unknown";
+
+/**
+ * The ICE path the media actually takes, as reported by `getStats()`.
+ *
+ * WebRTC only sees the candidate pair it selected. When both peers are on a
+ * Tailscale tailnet the pair is usually `host` → `host` over UDP even when
+ * Tailscale relays the packets through DERP, because the relay is transparent
+ * to WebRTC. A `relay` candidate means an actual TURN relay; a high round-trip
+ * time on a host pair is the only WebRTC-visible hint that DERP is in use.
+ */
+export interface ConnectionPath {
+  localCandidateType: CandidateType;
+  remoteCandidateType: CandidateType;
+  protocol: TransportProtocol;
+  relayed: boolean;
+  /** Congestion-controller estimate for the selected pair, in kbit/s. */
+  availableOutgoingBitrateKbps: number;
+}
+
 export interface StreamStats {
   width: number;
   height: number;
@@ -7,6 +28,7 @@ export interface StreamStats {
   jitterMs: number;
   rttMs: number;
   codec: string;
+  path: ConnectionPath | null;
 }
 
 type StatsRecord = Record<string, unknown>;
@@ -75,7 +97,19 @@ export class StatsCollector {
       jitterMs: toNumber(inbound.jitter) * 1000,
       rttMs: findRoundTripTime(records) * 1000,
       codec: typeof mimeType === "string" ? mimeType.replace(/^video\//i, "").toUpperCase() : "",
+      path: describeConnectionPath(records),
     };
+  }
+
+  /**
+   * Forget the previous bitrate sample.
+   *
+   * Byte counters restart at zero when the peer connection is replaced; keeping
+   * the old baseline would otherwise report a nonsensical bitrate for one tick.
+   */
+  reset(): void {
+    this.lastBytes = 0;
+    this.lastTimestamp = 0;
   }
 }
 
@@ -128,6 +162,90 @@ function findRoundTripTime(records: Map<string, StatsRecord>): number {
   }
 
   return best;
+}
+
+function describeConnectionPath(records: Map<string, StatsRecord>): ConnectionPath | null {
+  const pair = findSelectedCandidatePair(records);
+  if (!pair) {
+    return null;
+  }
+
+  const local = candidateRecord(records, pair.localCandidateId);
+  const remote = candidateRecord(records, pair.remoteCandidateId);
+  const localCandidateType = toCandidateType(local?.candidateType);
+  const remoteCandidateType = toCandidateType(remote?.candidateType);
+
+  return {
+    localCandidateType,
+    remoteCandidateType,
+    protocol: toTransportProtocol(local?.protocol ?? remote?.protocol),
+    relayed: localCandidateType === "relay" || remoteCandidateType === "relay",
+    availableOutgoingBitrateKbps: Math.max(
+      0,
+      Math.round(toNumber(pair.availableOutgoingBitrate) / 1000),
+    ),
+  };
+}
+
+function findSelectedCandidatePair(records: Map<string, StatsRecord>): StatsRecord | undefined {
+  for (const record of records.values()) {
+    if (record.type !== "transport") {
+      continue;
+    }
+
+    const selectedId =
+      typeof record.selectedCandidatePairId === "string"
+        ? record.selectedCandidatePairId
+        : "";
+    const pair = selectedId ? records.get(selectedId) : undefined;
+    if (pair?.type === "candidate-pair") {
+      return pair;
+    }
+  }
+
+  // Fall back to the nominated pair carrying the most traffic.
+  let best: StatsRecord | undefined;
+  let bestScore = -1;
+
+  for (const record of records.values()) {
+    if (record.type !== "candidate-pair" || record.nominated !== true) {
+      continue;
+    }
+
+    const score =
+      toNumber(record.bytesReceived) +
+      toNumber(record.bytesSent) +
+      toNumber(record.packetsReceived);
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = record;
+    }
+  }
+
+  return best;
+}
+
+function candidateRecord(records: Map<string, StatsRecord>, id: unknown): StatsRecord | undefined {
+  if (typeof id !== "string" || !id) {
+    return undefined;
+  }
+
+  const record = records.get(id);
+  return record?.type === "local-candidate" || record?.type === "remote-candidate"
+    ? record
+    : undefined;
+}
+
+function toCandidateType(value: unknown): CandidateType {
+  return value === "host" || value === "srflx" || value === "prflx" || value === "relay"
+    ? value
+    : "unknown";
+}
+
+function toTransportProtocol(value: unknown): TransportProtocol {
+  const protocol = typeof value === "string" ? value.toLowerCase() : "";
+  return protocol === "udp" || protocol === "tcp" ? protocol : "unknown";
 }
 
 function toNumber(value: unknown): number {

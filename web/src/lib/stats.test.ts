@@ -124,4 +124,86 @@ describe("StatsCollector", () => {
 
     expect((await collector.sample(peerConnection))?.rttMs).toBeCloseTo(226);
   });
+
+  it("describes the media path from the selected candidate pair", async () => {
+    const collector = new StatsCollector();
+    const peerConnection = makePeerConnection([
+      makeReport({
+        "inbound-video": inbound(1_000_000, 1_000),
+        "codec-h264": codec,
+        "pair-selected": {
+          ...candidatePair,
+          id: "pair-selected",
+          localCandidateId: "local",
+          remoteCandidateId: "remote",
+          availableOutgoingBitrate: 2_400_000,
+        },
+        "local": {
+          id: "local",
+          type: "local-candidate",
+          candidateType: "host",
+          protocol: "udp",
+        },
+        "remote": {
+          id: "remote",
+          type: "remote-candidate",
+          candidateType: "srflx",
+          protocol: "udp",
+        },
+        transport: {
+          id: "transport",
+          type: "transport",
+          selectedCandidatePairId: "pair-selected",
+        },
+      }),
+    ]);
+
+    expect((await collector.sample(peerConnection))?.path).toEqual({
+      localCandidateType: "host",
+      remoteCandidateType: "srflx",
+      protocol: "udp",
+      relayed: false,
+      availableOutgoingBitrateKbps: 2400,
+    });
+  });
+
+  it("flags a relayed path and unknown candidates", async () => {
+    const collector = new StatsCollector();
+    const peerConnection = makePeerConnection([
+      makeReport({
+        "inbound-video": inbound(1_000_000, 1_000),
+        "codec-h264": codec,
+        "pair-selected": {
+          ...candidatePair,
+          id: "pair-selected",
+          localCandidateId: "local",
+          remoteCandidateId: "remote",
+        },
+        "local": {
+          id: "local",
+          type: "local-candidate",
+          candidateType: "relay",
+          protocol: "tcp",
+        },
+        "remote": {
+          id: "remote",
+          type: "remote-candidate",
+          candidateType: "bogus",
+        },
+        transport: {
+          id: "transport",
+          type: "transport",
+          selectedCandidatePairId: "pair-selected",
+        },
+      }),
+    ]);
+
+    expect((await collector.sample(peerConnection))?.path).toMatchObject({
+      localCandidateType: "relay",
+      remoteCandidateType: "unknown",
+      protocol: "tcp",
+      relayed: true,
+      availableOutgoingBitrateKbps: 0,
+    });
+  });
 });
