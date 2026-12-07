@@ -134,6 +134,7 @@ jobs:
           oauth-secret: ${{ secrets.TS_OAUTH_SECRET || secrets.TS_OAUTH_CLIENT_SECRET }}
           tags: tag:osib-runner
           hostname: osib-${{ github.run_id }}
+          args: --accept-dns=false
           # macOS certs need a writable state directory (memory state has no
           # var root, so tailscaled cannot store TLS certificates).
           statedir: /tmp/tailscale-state
@@ -152,7 +153,8 @@ jobs:
           TS=$(command -v tailscale || echo /usr/local/bin/tailscale)
           name=$(sudo "$TS" status --json | python3 -c \
             'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')
-          if ! timeout 180 sudo "$TS" cert --cert-file /tmp/osib.crt --key-file /tmp/osib.key "$name"; then
+          # macOS has no coreutils `timeout`; tailscale cert returns on its own.
+          if ! sudo "$TS" cert --cert-file /tmp/osib.crt --key-file /tmp/osib.key "$name"; then
             echo "::error::The tailnet cannot issue HTTPS certificates for ${name}. Enable HTTPS certificates under DNS in the Tailscale admin console."
             exit 1
           fi
@@ -163,7 +165,7 @@ jobs:
           TS=$(command -v tailscale || echo /usr/local/bin/tailscale)
           name=$(sudo "$TS" status --json | python3 -c \
             'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')
-          if ! timeout 90 sudo "$TS" serve --yes --bg --https=443 http://127.0.0.1:8080; then
+          if ! sudo "$TS" serve --yes --bg --https=443 http://127.0.0.1:8080; then
             echo "::error::tailscale serve failed"
             sudo "$TS" serve status || true
             exit 1
@@ -196,6 +198,16 @@ jobs:
             exit 1
           }
 
+      - name: Restore the runner DNS
+        continue-on-error: true
+        run: |
+          # The Tailscale action points the primary service at 100.100.100.100.
+          # The tailnet has no global nameservers, so GitHub API calls fail with
+          # ENOTFOUND until the original resolver is restored.
+          sudo networksetup -setdnsservers Ethernet Empty || true
+          sudo networksetup -setsearchdomains Ethernet Empty || true
+          networksetup -getdnsservers Ethernet || true
+
       - name: Keep streaming
         run: |
           echo "streaming for ${MINUTES}m"
@@ -207,6 +219,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         if: always()
+        continue-on-error: true
         with:
           name: macos-stream-artifacts
           path: |

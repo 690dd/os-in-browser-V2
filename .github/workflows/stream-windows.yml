@@ -104,7 +104,6 @@ jobs:
       - name: Start the agent
         run: |
           $ErrorActionPreference = "Stop"
-          $env:DYLD_FALLBACK_LIBRARY_PATH = $null
           $env:GST_PLUGIN_SYSTEM_PATH = "$env:GST_ROOT\lib\gstreamer-1.0"
           $env:PATH = "$env:GST_ROOT\bin;$env:PATH"
           $process = Start-Process -FilePath "$env:AGENT_DIR\osib-agent.exe" `
@@ -143,6 +142,9 @@ jobs:
           oauth-secret: ${{ secrets.TS_OAUTH_SECRET || secrets.TS_OAUTH_CLIENT_SECRET }}
           tags: tag:osib-runner
           hostname: osib-${{ github.run_id }}
+          # Keep the runner's resolver: the tailnet has no global nameservers,
+          # and the client is reached by name from the browser, not from here.
+          args: --accept-dns=false
           statedir: C:\tailscale-state
 
       - name: Join the tailnet (auth key)
