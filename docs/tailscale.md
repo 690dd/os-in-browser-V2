@@ -25,10 +25,13 @@ does the whole deployment on `workflow_dispatch`:
 
 Requirements and behaviour:
 
-- Repository secrets `TS_OAUTH_CLIENT_ID` and `TS_OAUTH_SECRET` for a Tailscale
-  **OAuth client** with the writable `auth_keys` scope. Give the client the tag
-  `tag:osib-runner` (and add that tag to `tagOwners` in the policy file) so the
-  nodes it creates are tagged and an ACL can scope them.
+- One credential, stored as repository secrets:
+  - `TS_OAUTH_CLIENT_ID` and `TS_OAUTH_SECRET` for a Tailscale **OAuth client**
+    with the writable `auth_keys` scope, or
+  - `TS_AUTHKEY` with an **ephemeral** auth key.
+
+  Either way, give it `tag:osib-runner` and add that tag to `tagOwners` in the
+  policy file, so the nodes it creates are tagged and an ACL can scope them.
 - Nodes created by the action are ephemeral and preapproved: the node
   disappears from the tailnet when the job ends, so a stale machine list cannot
   accumulate.

@@ -38,6 +38,7 @@ jobs:
       MINUTES: ${{ inputs.minutes }}
       TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
       TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+      TS_AUTHKEY: ${{ secrets.TS_AUTHKEY }}
       AGENT_DIR: /tmp/osib
     steps:
       - uses: actions/checkout@v7
@@ -45,11 +46,12 @@ jobs:
       - name: Record the start time
         run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
 
-      - name: Require a tailnet OAuth client
+      - name: Require a tailnet credential
         if: ${{ !inputs.dry_run }}
         run: |
-          if [ -z "${TS_OAUTH_CLIENT_ID}" ] || [ -z "${TS_OAUTH_SECRET}" ]; then
-            echo "::error::Add repository secrets TS_OAUTH_CLIENT_ID and TS_OAUTH_SECRET (OAuth client with the auth_keys scope)."
+          if { [ -z "${TS_OAUTH_CLIENT_ID}" ] || [ -z "${TS_OAUTH_SECRET}" ]; } \
+             && [ -z "${TS_AUTHKEY}" ]; then
+            echo "::error::Add either TS_OAUTH_CLIENT_ID + TS_OAUTH_SECRET (OAuth client with the auth_keys scope) or TS_AUTHKEY (an ephemeral, tagged auth key)."
             exit 1
           fi
 
@@ -123,14 +125,22 @@ jobs:
           echo "boot to ready: ${elapsed}s"
           echo "boot to ready: ${elapsed}s" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Join the tailnet
-        if: ${{ !inputs.dry_run }}
+      - name: Join the tailnet (OAuth client)
+        if: ${{ !inputs.dry_run && env.TS_OAUTH_CLIENT_ID != '' }}
         uses: tailscale/github-action@v4
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
           tags: tag:osib-runner
           hostname: osib-${{ github.run_id }}
+
+      - name: Join the tailnet (auth key)
+        if: ${{ !inputs.dry_run && env.TS_OAUTH_CLIENT_ID == '' }}
+        uses: tailscale/github-action@v4
+        with:
+          authkey: ${{ secrets.TS_AUTHKEY }}
+          hostname: osib-${{ github.run_id }}
+          args: --ephemeral
 
       - name: Serve the client
         if: ${{ !inputs.dry_run }}
