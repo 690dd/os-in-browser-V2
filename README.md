@@ -239,8 +239,10 @@ A packaged [`stream.yml`](.github/workflows/stream.yml) workflow does the above
 on `workflow_dispatch` for Linux runners: it downloads the release binary
 (falling back to a source build), starts `Xvfb` + `openbox` + `xterm`, joins the
 tailnet as an ephemeral `osib-<run id>` node and serves the client, then keeps
-the job alive. It requires a repository secret `TS_AUTHKEY` (an ephemeral,
-tagged Tailscale auth key) and prints the URL in the step summary.
+the job alive. It requires repository secrets `TS_OAUTH_CLIENT_ID` and
+`TS_OAUTH_SECRET` (a Tailscale OAuth client with the `auth_keys` scope and the
+`tag:osib-runner` tag) and prints the URL in the step summary; nodes the action
+creates are ephemeral and removed when the job ends.
 
 A `dry_run: true` dispatch runs the same boot path without the tailnet. That
 path currently reaches agent-ready in about **34 s** from runner start on

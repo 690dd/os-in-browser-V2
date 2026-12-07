@@ -19,17 +19,19 @@ does the whole deployment on `workflow_dispatch`:
 2. downloads the Linux release asset (or builds from source if none exists),
 3. starts `Xvfb`, `openbox` and a terminal,
 4. starts the agent on `:99`,
-5. joins the tailnet as `osib-<run id>` with `--ephemeral`,
+5. joins the tailnet as an ephemeral `osib-<run id>` node,
 6. runs `tailscale serve --bg --https=443 http://127.0.0.1:8080`,
 7. prints the `https://…ts.net/` URL in the step summary.
 
 Requirements and behaviour:
 
-- A repository secret `TS_AUTHKEY` holding an **ephemeral, tagged** auth key
-  (or a Tailscale OAuth client passed to the same action inputs). Create the
-  key in the admin console with `tag:osib-runner` so an ACL can scope it.
-- The node is ephemeral: it disappears from the tailnet when the job ends, so a
-  stale machine list cannot accumulate.
+- Repository secrets `TS_OAUTH_CLIENT_ID` and `TS_OAUTH_SECRET` for a Tailscale
+  **OAuth client** with the writable `auth_keys` scope. Give the client the tag
+  `tag:osib-runner` (and add that tag to `tagOwners` in the policy file) so the
+  nodes it creates are tagged and an ACL can scope them.
+- Nodes created by the action are ephemeral and preapproved: the node
+  disappears from the tailnet when the job ends, so a stale machine list cannot
+  accumulate.
 - `dry_run: true` runs steps 1–4 only, which is how the boot time is measured
   without touching the tailnet.
 - The job stops after `minutes` (default 60). Re-dispatch to get a new runner.
