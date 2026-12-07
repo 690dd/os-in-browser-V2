@@ -92,7 +92,13 @@ jobs:
           # before the agent starts.
           open -a Terminal
           sleep 3
-          osascript -e 'tell application "Terminal" to do script "clear" in front window' || true
+          # Fill the 1024x768 screen so a click at the centre lands in the shell.
+          osascript <<'APPLESCRIPT' || true
+          tell application "Terminal"
+            do script "clear" in front window
+            set bounds of front window to {0, 25, 1024, 768}
+          end tell
+          APPLESCRIPT
           sleep 1
           screencapture -x /tmp/desktop.png
           sips -g pixelWidth -g pixelHeight /tmp/desktop.png
