@@ -47,7 +47,7 @@ checked locally against a mock signalling peer.
 | Browser client (SolidJS 2 + `gstwebrtc-api`) | Implemented | Auto-connect, reconnect, stats, fullscreen |
 | Black letterboxing / correct aspect ratio | Implemented | `object-fit: contain` on a black stage |
 | Viewport reporting for accurate pointer mapping | Implemented | `POST /api/viewport` |
-| Tailscale Serve deployment | Documented | Single HTTPS rule, loopback-only agent |
+| Tailscale Serve deployment | Validated | HTTPS rule, loopback-only agent, ephemeral CI node |
 | Audio capture | Implemented (opt-in) | `--audio`; Windows loopback, default input elsewhere |
 | Clipboard sync | Planned | M1 |
 | Native input backends (`x11rb`, Win32, CoreGraphics) | Planned | M1; replaces `enigo` |
@@ -78,10 +78,16 @@ The two halves are tested independently, without shipping an Electron client:
   advancing frames, the decoded pixel matching the screen colour within
   encoding error, viewport round-tripping, and pointer movement from a browser
   click.
+- **Runner over Tailscale** — a `stream.yml` dispatch on `ubuntu-26.04` reached
+  agent-ready in 30 s, joined the tailnet as an ephemeral node and served the
+  client. The shipped client in Brave (Chromium 158) on another tailnet machine
+  decoded it as H.264 at 1440×900, 68 fps, 0 dropped frames, 0 % packet loss,
+  with a 226 ms round trip over a DERP relay. Navigation to the first frame was
+  3.5 s cold and 2.8 s on a warm reload.
 
 Not covered by automation yet: real desktop sessions (capture permissions on
-macOS, Windows monitor selection) and the Tailscale Serve hop. These need a
-manual run on each operating system.
+macOS, Windows monitor selection) and input injection on the runner image
+outside the Linux e2e fixture. These need a manual run per operating system.
 
 ## Why this stack
 
@@ -249,11 +255,16 @@ The URL is printed in the step summary; nodes the action creates are ephemeral
 and removed when the job ends.
 
 A `dry_run: true` dispatch runs the same boot path without the tailnet. That
-path currently reaches agent-ready in about **34 s** from runner start on
+path currently reaches agent-ready in about **30 s** from runner start on
 `ubuntu-26.04` (`v0.1.0`, 2026-12-07), including the package install, the
-release download and the desktop session. The ready path from the old project,
-Cloudflare Tunnel, is deliberately not used: it adds an HTTP hop between the
-browser and the media.
+release download and the desktop session. From another tailnet machine the
+first frame arrives about **3.5 s** after navigation (2.8 s warm), and the
+stream decodes at 1440×900 H.264 with no packet loss. When both ends sit behind
+restrictive NAT, Tailscale relays over DERP, which is what the measured 226 ms
+round trip reflects.
+
+The ready path from the old project, Cloudflare Tunnel, is deliberately not
+used: it adds an HTTP hop between the browser and the media.
 
 ## Configuration
 

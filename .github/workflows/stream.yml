@@ -103,7 +103,7 @@ jobs:
           sleep 1
           openbox > /tmp/openbox.log 2>&1 &
           xterm -geometry 160x45+20+20 -bg '#1b1d23' -fg '#e6e6e6' \
-            -e sleep infinity > /tmp/xterm.log 2>&1 &
+            -e bash --norc -i > /tmp/xterm.log 2>&1 &
           sleep 2
           xdpyinfo | grep -E 'dimensions|depth of root'
 

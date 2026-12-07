@@ -88,4 +88,40 @@ describe("StatsCollector", () => {
     const peerConnection = makePeerConnection([makeReport({ pair: candidatePair })]);
     expect(await collector.sample(peerConnection)).toBeNull();
   });
+
+  it("reports the selected candidate pair, not a stale nominated one", async () => {
+    const collector = new StatsCollector();
+    const peerConnection = makePeerConnection([
+      makeReport({
+        "inbound-video": inbound(1_000_000, 1_000),
+        "codec-h264": codec,
+        // Stale pair from an ICE check with a much worse round trip.
+        "pair-stale": {
+          id: "pair-stale",
+          type: "candidate-pair",
+          state: "succeeded",
+          nominated: true,
+          currentRoundTripTime: 0.78,
+          bytesReceived: 10,
+          bytesSent: 10,
+          packetsReceived: 1,
+        },
+        "pair-selected": {
+          ...candidatePair,
+          id: "pair-selected",
+          currentRoundTripTime: 0.226,
+          bytesReceived: 90_000,
+          bytesSent: 4_000,
+          packetsReceived: 180,
+        },
+        transport: {
+          id: "transport",
+          type: "transport",
+          selectedCandidatePairId: "pair-selected",
+        },
+      }),
+    ]);
+
+    expect((await collector.sample(peerConnection))?.rttMs).toBeCloseTo(226);
+  });
 });

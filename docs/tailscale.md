@@ -7,8 +7,9 @@ listens on loopback; Tailscale Serve terminates TLS and proxies to it.
 
 - Tailscale installed and logged in on the host.
 - Tailscale installed and logged in on every device that will open the client.
-- HTTPS certificates enabled for the tailnet (the default for
-  `*.ts.net` names).
+- HTTPS certificates enabled for the tailnet (admin console → DNS → Enable
+  HTTPS, the default on new tailnets). Serve cannot issue a certificate
+  otherwise, and the browser needs a secure context for WebCodecs.
 
 ## Streaming a GitHub Actions runner
 
@@ -35,6 +36,12 @@ Requirements and behaviour:
 - Nodes created by the action are ephemeral and preapproved: the node
   disappears from the tailnet when the job ends, so a stale machine list cannot
   accumulate.
+- The join step passes `statedir: /tmp/tailscale-state`. The action's default
+  is in-memory state, whose daemon has no var root and refuses to issue HTTPS
+  certificates (`500: no TailscaleVarRoot`).
+- HTTPS certificates must be enabled for the tailnet, otherwise `tailscale
+  cert` reports `your Tailscale account does not support getting TLS certs` and
+  `tailscale serve --https` waits for a certificate that never arrives.
 - `dry_run: true` runs steps 1–4 only, which is how the boot time is measured
   without touching the tailnet.
 - The job stops after `minutes` (default 60). Re-dispatch to get a new runner.

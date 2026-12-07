@@ -80,10 +80,34 @@ export class StatsCollector {
 }
 
 function findRoundTripTime(records: Map<string, StatsRecord>): number {
-  let fallback = 0;
+  // Prefer the pair the transport actually selected; other candidate pairs can
+  // still report a round-trip time from ICE checks, and picking one of those
+  // shows a stale, otherwise meaningless number.
+  for (const record of records.values()) {
+    if (record.type !== "transport") {
+      continue;
+    }
+
+    const selectedId =
+      typeof record.selectedCandidatePairId === "string"
+        ? record.selectedCandidatePairId
+        : "";
+    if (!selectedId) {
+      continue;
+    }
+
+    const rtt = toNumber(records.get(selectedId)?.currentRoundTripTime);
+    if (rtt > 0) {
+      return rtt;
+    }
+  }
+
+  // Fall back to the nominated pair carrying the most traffic.
+  let best = 0;
+  let bestScore = -1;
 
   for (const record of records.values()) {
-    if (record.type !== "candidate-pair") {
+    if (record.type !== "candidate-pair" || record.nominated !== true) {
       continue;
     }
 
@@ -92,14 +116,18 @@ function findRoundTripTime(records: Map<string, StatsRecord>): number {
       continue;
     }
 
-    if (record.state === "succeeded" && record.nominated === true) {
-      return rtt;
-    }
+    const score =
+      toNumber(record.bytesReceived) +
+      toNumber(record.bytesSent) +
+      toNumber(record.packetsReceived);
 
-    fallback = Math.max(fallback, rtt);
+    if (score > bestScore) {
+      bestScore = score;
+      best = rtt;
+    }
   }
 
-  return fallback;
+  return best;
 }
 
 function toNumber(value: unknown): number {
