@@ -94,6 +94,8 @@ jobs:
           "session: $((Get-Process -Id $PID).SessionId)"
           query session
           Get-Process explorer -ErrorAction SilentlyContinue | Select-Object Id, SessionId, ProcessName
+          # `query session` can return 1 even when it prints the sessions.
+          exit 0
 
       - name: Start the desktop session
         run: |

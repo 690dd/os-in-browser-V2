@@ -153,6 +153,17 @@ jobs:
           hostname: osib-${{ github.run_id }}
           args: --ephemeral
 
+      - name: Restore the runner DNS
+        run: |
+          # The Tailscale action points the primary service at 100.100.100.100
+          # even with --accept-dns=false. The tailnet has no global nameservers,
+          # so without this both the ACME request below and any GitHub API call
+          # fail with "no such host".
+          sudo networksetup -setdnsservers Ethernet Empty || true
+          sudo networksetup -setsearchdomains Ethernet Empty || true
+          networksetup -getdnsservers Ethernet || true
+          dscacheutil -flushcache || true
+
       - name: Check tailnet HTTPS certificates
         run: |
           set -euo pipefail
@@ -203,16 +214,6 @@ jobs:
             tail -n 150 /tmp/agent.log
             exit 1
           }
-
-      - name: Restore the runner DNS
-        continue-on-error: true
-        run: |
-          # The Tailscale action points the primary service at 100.100.100.100.
-          # The tailnet has no global nameservers, so GitHub API calls fail with
-          # ENOTFOUND until the original resolver is restored.
-          sudo networksetup -setdnsservers Ethernet Empty || true
-          sudo networksetup -setsearchdomains Ethernet Empty || true
-          networksetup -getdnsservers Ethernet || true
 
       - name: Keep streaming
         run: |
