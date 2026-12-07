@@ -20,6 +20,9 @@ for (let i = 2; i < process.argv.length; i += 2) {
 }
 
 const BASE = args.get("url") ?? "http://127.0.0.1:8080";
+// The Linux job boots Xvfb with a known root colour; other desktops have their
+// own wallpaper, so they check that the frame carries real content instead.
+const EXPECT_CENTRE = args.get("expect-centre") ?? null;
 const OUT = args.get("out") ?? "e2e-artifacts";
 const CDP_PORT = Number(process.env.CDP_PORT ?? 9222);
 const CHROME =
@@ -434,10 +437,18 @@ async function main() {
   const pixel = surface.centre;
   report("centre_pixel", pixel);
   const [red, green, blue] = pixel;
-  if (blue < 60 || blue <= red + 15 || green <= red) {
-    throw new Error(
-      `centre pixel rgb(${pixel}) does not look like the #2b4a6f X root window`,
-    );
+  if (EXPECT_CENTRE) {
+    const [wantRed, wantGreen, wantBlue] = EXPECT_CENTRE.split(",").map(Number);
+    const close = (a, b) => Math.abs(a - b) <= 24;
+    if (!close(red, wantRed) || !close(green, wantGreen) || !close(blue, wantBlue)) {
+      throw new Error(
+        `centre pixel rgb(${pixel}) is not the expected rgb(${wantRed},${wantGreen},${wantBlue})`,
+      );
+    }
+  } else if (surface.grid.length < 2) {
+    // A uniform frame means capture produced a blank surface; a real desktop has
+    // at least a title bar, a menu bar or a wallpaper gradient.
+    throw new Error(`decoded frame is uniform (${surface.grid[0]?.[0] ?? "empty"}); capture is blank`);
   }
 
   const failures = page.failures();
