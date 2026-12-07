@@ -167,23 +167,29 @@ fn configure_webrtcsink(webrtcsink: &gst::Element, config: &Config) -> Result<()
 
 /// Let the encoder exceed the level the browser advertised for H.264.
 ///
-/// gst-plugins-base 1.28.2 removes `level-asymmetry-allowed` from the caps it
-/// parses out of the browser's SDP answer, so `webrtcsink` no longer notices
-/// that level asymmetry was negotiated and pins the per-consumer encoder
-/// filter to the browser's level. A 1440x900@60 screen is level 4.2, while
-/// browsers answer with 3.1, so negotiation then fails with `not-negotiated`
-/// even though the decoder accepts the higher level. Drop the level field
-/// from that filter when it appears; it is informational for the payloader.
+/// gst-plugins-base 1.28 removes `level-asymmetry-allowed` from the caps it
+/// parses out of the browser's SDP answer, so `webrtcsink` no longer sees that
+/// level asymmetry was negotiated and pins the per-consumer encoder filter to
+/// the browser's level. A 1440x900@60 screen is level 4.2 while browsers
+/// answer with 3.1, so the filter rejects our stream (`can intersect: 0`) and
+/// the session stalls. Drop the level (and the level-carrying
+/// `profile-level-id`) from that filter; both are informational for the
+/// payloader.
+///
+/// `consumer-pipeline-created` is emitted from the signalling task, not from
+/// the thread that built the pipeline, so all handlers here must be the
+/// thread-safe `connect*` variants: the `*_local` ones panic when invoked
+/// from another thread.
 fn relax_h264_level(webrtcsink: &gst::Element) {
-    let _ = webrtcsink.connect_local("consumer-pipeline-created", false, |values| {
+    webrtcsink.connect("consumer-pipeline-created", false, |values| {
         let pipeline = values.get(2).and_then(|value| value.get::<gst::Pipeline>().ok())?;
 
-        let _ = pipeline.connect_local("element-added", false, |values| {
+        pipeline.connect("element-added", false, |values| {
             let element = values.get(1).and_then(|value| value.get::<gst::Element>().ok())?;
 
             if element.name().starts_with("webrtc-enc-filter") {
-                element.connect_notify_local(Some("caps"), |element, _| {
-                    remove_h264_level(element);
+                element.connect_notify(Some("caps"), |element, _| {
+                    relax_h264_caps(element);
                 });
             }
 
@@ -194,7 +200,7 @@ fn relax_h264_level(webrtcsink: &gst::Element) {
     });
 }
 
-fn remove_h264_level(element: &gst::Element) {
+fn relax_h264_caps(element: &gst::Element) {
     let Ok(caps) = element.property_value("caps").get::<Option<gst::Caps>>() else {
         return;
     };
@@ -207,9 +213,13 @@ fn remove_h264_level(element: &gst::Element) {
         .iter()
         .map(|structure| {
             let mut structure = structure.to_owned();
-            if structure.name().as_str() == "video/x-h264" && structure.has_field("level") {
-                structure.remove_field("level");
-                changed = true;
+            if structure.name().as_str() == "video/x-h264" {
+                for field in ["level", "profile-level-id"] {
+                    if structure.has_field(field) {
+                        structure.remove_field(field);
+                        changed = true;
+                    }
+                }
             }
             structure
         })
