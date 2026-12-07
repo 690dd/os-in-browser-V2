@@ -15,6 +15,10 @@ on:
         description: Minutes to keep the stream up (1-350)
         default: "60"
         required: false
+      dry_run:
+        description: Boot the display and agent, print timings, then exit
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,7 +41,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Record the start time
+        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Require a tailnet auth key
+        if: ${{ !inputs.dry_run }}
         run: |
           if [ -z "${TS_AUTHKEY}" ]; then
             echo "::error::Add a repository secret named TS_AUTHKEY (an ephemeral, tagged auth key)."
@@ -85,7 +93,7 @@ jobs:
             > /tmp/xvfb.log 2>&1 &
           sleep 1
           openbox > /tmp/openbox.log 2>&1 &
-          xterm -geometry "${RESOLUTION}+0+0" -bg '#1b1d23' -fg '#e6e6e6' \
+          xterm -geometry 160x45+20+20 -bg '#1b1d23' -fg '#e6e6e6' \
             -e sleep infinity > /tmp/xterm.log 2>&1 &
           sleep 2
           xdpyinfo | grep -E 'dimensions|depth of root'
@@ -110,27 +118,39 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:8080/api/info
+          echo "boot to ready: $(( $(date +%s) - JOB_START ))s" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Join the tailnet
-        uses: tailscale/github-action@v3
+        if: ${{ !inputs.dry_run }}
+        uses: tailscale/github-action@v4
         with:
           authkey: ${{ secrets.TS_AUTHKEY }}
-          args: --hostname=osib-${{ github.run_id }} --ephemeral
+          hostname: osib-${{ github.run_id }}
+          args: --ephemeral
 
       - name: Serve the client
+        if: ${{ !inputs.dry_run }}
         run: |
           set -euo pipefail
           sudo tailscale serve --bg --https=443 http://127.0.0.1:8080
           sudo tailscale serve status
-          name=$(tailscale status --json | python3 -c \
+          name=$(sudo tailscale status --json | python3 -c \
             'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')
           echo "stream: https://${name}/"
           echo "### Open https://${name}/" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep streaming
+        if: ${{ !inputs.dry_run }}
         run: |
-          echo "streaming for ${MINUTES}m (boot to ready: ${SECONDS}s total job time)"
+          echo "streaming for ${MINUTES}m"
           sleep $(( MINUTES * 60 ))
+
+      - name: Dry run summary
+        if: ${{ inputs.dry_run }}
+        run: |
+          echo "display, packaged agent and HTTP surface are up; skipped the tailnet."
+          curl -fsS http://127.0.0.1:8080/healthz
+          echo
 
       - name: Agent log
         if: always()
