@@ -266,7 +266,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            xvfb xdotool curl ca-certificates \
+            xvfb xdotool curl ca-certificates x11-xserver-utils \
             libx11-6 libxkbcommon0 \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
             gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-x \
@@ -292,6 +292,7 @@ jobs:
 
           Xvfb :99 -screen 0 1440x900x24 -nolisten tcp > /tmp/xvfb.log 2>&1 &
           sleep 1
+          DISPLAY=:99 xsetroot -solid '#2b4a6f'
 
           DISPLAY=:99 /tmp/osib/osib-agent \
             --bind 127.0.0.1:8080 \

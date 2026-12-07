@@ -313,6 +313,25 @@ async function main() {
   await page.screenshot("agent-live.png");
   await page.screenshot("agent-stats.png");
 
+  // Prove the decoded pixels carry the captured screen, not a black surface.
+  const pixel = await page.evaluate(`(() => {
+    const v = document.querySelector("video.screen");
+    const canvas = document.createElement("canvas");
+    canvas.width = v.videoWidth;
+    canvas.height = v.videoHeight;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(v, 0, 0);
+    const data = ctx.getImageData(Math.floor(canvas.width / 2), Math.floor(canvas.height / 2), 1, 1).data;
+    return [data[0], data[1], data[2]];
+  })()`);
+  report("centre_pixel", pixel);
+  const [red, green, blue] = pixel;
+  if (blue < 60 || blue <= red + 15 || green <= red) {
+    throw new Error(
+      `centre pixel rgb(${pixel}) does not look like the #2b4a6f X root window`,
+    );
+  }
+
   const failures = page.failures();
   if (failures.length) {
     throw new Error(`browser errors:\n${failures.join("\n")}`);
