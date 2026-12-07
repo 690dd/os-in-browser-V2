@@ -94,6 +94,7 @@ sudo apt install \
   libgstreamer-plugins-bad1.0-dev \
   gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
   gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-x \
+  gstreamer1.0-nice \
   libnice-dev libx11-dev libxkbcommon-dev
 ```
 

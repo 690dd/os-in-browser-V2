@@ -1,0 +1,336 @@
+// End-to-end smoke test for the real agent, driven by headless Chrome.
+//
+// Requires only Node.js 22+ (global WebSocket + fetch), Chrome/Chromium and a
+// running agent. No npm dependencies, so CI never installs a browser library.
+//
+//   node web/e2e/agent-smoke.mjs --url http://127.0.0.1:8080
+//
+// Exits non-zero unless the client reaches "Live", decodes advancing video,
+// reports the decoded resolution back to the agent and produces stats.
+
+import { spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const args = new Map();
+for (let i = 2; i < process.argv.length; i += 2) {
+  args.set(process.argv[i].replace(/^--/, ""), process.argv[i + 1]);
+}
+
+const BASE = args.get("url") ?? "http://127.0.0.1:8080";
+const OUT = args.get("out") ?? "e2e-artifacts";
+const CHROME =
+  process.env.CHROME_PATH ??
+  ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"].find(
+    (name) => spawnSync(name, ["--version"], { stdio: "ignore" }).status === 0,
+  );
+
+if (!CHROME) {
+  console.error("no Chrome/Chromium found (set CHROME_PATH)");
+  process.exit(2);
+}
+
+mkdirSync(OUT, { recursive: true });
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitFor(fn, timeoutMs, label, intervalMs = 250) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
+    try {
+      last = await fn();
+      if (last) return last;
+    } catch (error) {
+      last = error;
+    }
+    await sleep(intervalMs);
+  }
+  throw new Error(`${label} timed out (last: ${last?.message ?? last})`);
+}
+
+const profile = mkdtempSync(join(tmpdir(), "osib-chrome-"));
+const chrome = spawn(
+  CHROME,
+  [
+    "--headless=new",
+    "--no-sandbox",
+    "--disable-dev-shm-usage",
+    "--disable-gpu",
+    "--hide-scrollbars",
+    "--autoplay-policy=no-user-gesture-required",
+    "--remote-debugging-port=9222",
+    `--user-data-dir=${profile}`,
+    "about:blank",
+  ],
+  { stdio: ["ignore", "ignore", "pipe"] },
+);
+let chromeStderr = "";
+chrome.stderr.on("data", (chunk) => {
+  chromeStderr += chunk.toString();
+});
+
+class Cdp {
+  constructor(url) {
+    this.url = url;
+    this.nextId = 1;
+    this.pending = new Map();
+    this.events = [];
+  }
+
+  async connect() {
+    this.ws = new WebSocket(this.url);
+    await new Promise((resolve, reject) => {
+      this.ws.addEventListener("open", resolve, { once: true });
+      this.ws.addEventListener("error", reject, { once: true });
+    });
+    this.ws.addEventListener("message", (event) => {
+      const msg = JSON.parse(event.data);
+      if (msg.id) {
+        const entry = this.pending.get(msg.id);
+        if (entry) {
+          this.pending.delete(msg.id);
+          if (msg.error) entry.reject(new Error(`${entry.method}: ${JSON.stringify(msg.error)}`));
+          else entry.resolve(msg.result ?? {});
+        }
+      } else {
+        this.events.push(msg);
+      }
+    });
+  }
+
+  send(method, params = {}) {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject, method });
+      this.ws.send(JSON.stringify({ id, method, params }));
+      setTimeout(() => {
+        if (this.pending.delete(id)) reject(new Error(`${method} timed out`));
+      }, 20_000);
+    });
+  }
+
+  async evaluate(expression) {
+    const result = await this.send("Runtime.evaluate", {
+      expression,
+      returnByValue: true,
+      awaitPromise: true,
+    });
+    if (result.exceptionDetails) {
+      throw new Error(
+        `evaluation failed: ${result.exceptionDetails.exception?.description ?? result.exceptionDetails.text}`,
+      );
+    }
+    return result.result?.value;
+  }
+
+  async screenshot(name) {
+    const shot = await this.send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(join(OUT, name), Buffer.from(shot.data, "base64"));
+  }
+
+  failures() {
+    return this.events
+      .map((event) => {
+        if (event.method === "Runtime.exceptionThrown") {
+          const details = event.params.exceptionDetails;
+          return `exception: ${details.exception?.description ?? details.text}`;
+        }
+        if (event.method === "Log.entryAdded" && event.params.entry.level === "error") {
+          return `log: ${event.params.entry.text}`;
+        }
+        return null;
+      })
+      .filter(Boolean);
+  }
+}
+
+async function cdpJson(path, method = "GET") {
+  const response = await fetch(`http://127.0.0.1:9222${path}`, { method });
+  if (!response.ok) throw new Error(`CDP ${path}: ${response.status}`);
+  return response.json();
+}
+
+const report = (name, value) => console.log(`${name}: ${JSON.stringify(value)}`);
+
+async function main() {
+  const version = await waitFor(
+    () => cdpJson("/json/version"),
+    20_000,
+    "Chrome DevTools endpoint",
+  );
+  report("browser", version.Browser);
+
+  const target = await cdpJson(
+    `/json/new?${encodeURIComponent(`${BASE}/`)}`,
+    "PUT",
+  );
+  const page = new Cdp(target.webSocketDebuggerUrl);
+  await page.connect();
+  for (const domain of ["Runtime", "Log", "Page", "Network"]) {
+    await page.send(`${domain}.enable`);
+  }
+  await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await page.send("Emulation.setDeviceMetricsOverride", {
+    width: 1600,
+    height: 1000,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+
+  const info = await (await fetch(`${BASE}/api/info`)).json();
+  report("agent", {
+    gstreamer: info.gstreamer,
+    os: info.os,
+    input_enabled: info.input_enabled,
+    video: info.video,
+  });
+  if (!/^1\.28\./.test(info.gstreamer)) {
+    throw new Error(`expected GStreamer 1.28.x, got ${info.gstreamer}`);
+  }
+
+  // Wait for the client to negotiate a real WebRTC stream from webrtcsink.
+  const live = await waitFor(
+    async () => {
+      const state = await page.evaluate(`(() => {
+        const v = document.querySelector("video.screen");
+        return {
+          status: document.querySelector(".status-label")?.textContent ?? null,
+          width: v?.videoWidth ?? 0,
+          height: v?.videoHeight ?? 0,
+          readyState: v?.readyState ?? -1,
+          currentTime: v?.currentTime ?? 0,
+          error: document.querySelector(".error-banner")?.textContent ?? null,
+        };
+      })()`);
+      if (state.error) throw new Error(`client error: ${state.error}`);
+      return state.status === "Live" && state.width > 0 && state.readyState >= 2
+        ? state
+        : null;
+    },
+    40_000,
+    "client stream",
+  );
+  report("stream", live);
+
+  await sleep(1500);
+  const decoded = await page.evaluate(`(() => {
+    const v = document.querySelector("video.screen");
+    const rect = v.getBoundingClientRect();
+    return {
+      currentTime: v.currentTime,
+      width: v.videoWidth,
+      height: v.videoHeight,
+      paused: v.paused,
+      objectFit: getComputedStyle(v).objectFit,
+      rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+      viewport: { width: innerWidth, height: innerHeight },
+      scroll: {
+        width: document.documentElement.scrollWidth,
+        height: document.documentElement.scrollHeight,
+      },
+      background: getComputedStyle(document.body).backgroundColor,
+    };
+  })()`);
+  report("decoded", decoded);
+
+  if (!(decoded.currentTime > live.currentTime)) {
+    throw new Error("video currentTime did not advance; frames are not decoded");
+  }
+  if (decoded.objectFit !== "contain") {
+    throw new Error(`expected object-fit: contain, got ${decoded.objectFit}`);
+  }
+  if (decoded.scroll.width !== decoded.viewport.width || decoded.scroll.height !== decoded.viewport.height) {
+    throw new Error("page overflows the viewport");
+  }
+  if (decoded.width <= 0 || decoded.height <= 0) {
+    throw new Error("decoded video has no dimensions");
+  }
+  const captureRatio = info.video.capture_width / info.video.capture_height;
+  const decodedRatio = decoded.width / decoded.height;
+  if (info.video.capture_width > 0 && Math.abs(captureRatio - decodedRatio) > 0.01) {
+    throw new Error(
+      `decoded aspect ${decodedRatio.toFixed(3)} does not match capture ${captureRatio.toFixed(3)}`,
+    );
+  }
+
+  // The client must report the decoded resolution back so pointer mapping is exact.
+  await waitFor(
+    async () => {
+      const current = await (await fetch(`${BASE}/api/info`)).json();
+      return current.video.reported_width === decoded.width &&
+        current.video.reported_height === decoded.height
+        ? current
+        : null;
+    },
+    10_000,
+    "viewport report",
+  );
+
+  // Open the stats panel and confirm live WebRTC statistics are populated.
+  await page.evaluate(`document.querySelector('[title="Connection statistics"]').click()`);
+  await sleep(2500);
+  const stats = await page.evaluate(`document.querySelector(".stats")?.innerText ?? null`);
+  report("stats", stats);
+  if (!stats || !/\d+\s*[×x]\s*\d+/.test(stats) || !/kbit\/s/.test(stats)) {
+    throw new Error("stats panel did not fill in from getStats()");
+  }
+
+  // Click the middle of the video: the workflow checks where Xvfb's pointer ends up.
+  const click = {
+    x: Math.round(decoded.rect.width / 2),
+    y: Math.round(decoded.rect.height / 2),
+  };
+  await page.evaluate(`document.querySelector("video.screen").focus()`);
+  await page.send("Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    x: click.x,
+    y: click.y,
+    button: "none",
+  });
+  await sleep(150);
+  await page.send("Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    x: click.x,
+    y: click.y,
+    button: "left",
+    clickCount: 1,
+  });
+  await page.send("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x: click.x,
+    y: click.y,
+    button: "left",
+    clickCount: 1,
+  });
+  await sleep(500);
+  report("pointer", {
+    expectedX: Math.round(click.x * (decoded.width / decoded.rect.width)),
+    expectedY: Math.round(click.y * (decoded.height / decoded.rect.height)),
+  });
+
+  await page.screenshot("agent-live.png");
+  await page.screenshot("agent-stats.png");
+
+  const failures = page.failures();
+  if (failures.length) {
+    throw new Error(`browser errors:\n${failures.join("\n")}`);
+  }
+
+  writeFileSync(
+    join(OUT, "report.json"),
+    JSON.stringify({ browser: version.Browser, info, live, decoded, stats }, null, 2),
+  );
+  console.log("e2e: ok");
+}
+
+main()
+  .catch((error) => {
+    console.error("e2e: FAILED:", error.message);
+    if (chromeStderr) console.error(chromeStderr.slice(-4000));
+    process.exitCode = 1;
+  })
+  .finally(() => {
+    chrome.kill("SIGKILL");
+  });
