@@ -266,7 +266,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            xvfb xdotool curl ca-certificates x11-xserver-utils \
+            xvfb xdotool xterm curl ca-certificates x11-xserver-utils \
             libx11-6 libxkbcommon0 \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
             gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-x \
@@ -305,12 +305,21 @@ jobs:
           Xvfb :99 -screen 0 1440x900x24 -nolisten tcp > /tmp/xvfb.log 2>&1 &
           sleep 1
           DISPLAY=:99 xsetroot -solid '#2b4a6f'
-          sleep 1
 
-          # Independently prove that the Xvfb root colour survives capture and
-          # an H.264 encode/decode round trip, so a black frame in the browser
-          # can be attributed to the WebRTC transport or the client instead.
+          # `ximagesrc` captures window contents, not the root background
+          # pixmap, so a bare Xvfb screen streams as black. Map a real client
+          # window that covers the screen, exactly like the desktop session a
+          # runner needs in production.
+          DISPLAY=:99 xterm -geometry 1440x900+0+0 \
+            -bg '#2b4a6f' -fg '#2b4a6f' -e sleep 3600 \
+            > /tmp/xterm.log 2>&1 &
+          sleep 2
+
+          # Independently prove that the Xvfb screen survives capture and an
+          # H.264 encode/decode round trip, so a black frame in the browser can
+          # be attributed to the WebRTC transport or the client instead.
           DISPLAY=:99 gst-launch-1.0 -q ximagesrc num-buffers=30 \
+            ! videoconvert \
             ! video/x-raw,format=I420,width=1440,height=900,framerate=30/1 \
             ! openh264enc ! h264parse ! avdec_h264 \
             ! videoconvert ! video/x-raw,format=RGB \
