@@ -174,13 +174,17 @@ jobs:
             throw "tailscale serve failed"
           }
           tailscale serve status
+          # The runner does not accept tailnet DNS (--accept-dns=false), so
+          # resolve the node name through its tailnet IP instead.
+          $ip = (tailscale ip -4 | Select-Object -First 1).Trim()
           for ($i = 0; $i -lt 30; $i++) {
-            try {
-              Invoke-WebRequest -Uri "https://$name/healthz" -UseBasicParsing -TimeoutSec 5 | Out-Null
-              break
-            } catch { Start-Sleep -Seconds 1 }
+            curl.exe -fsS --max-time 5 --resolve "${name}:443:$ip" "https://$name/healthz" | Out-Null
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep -Seconds 1
           }
-          (Invoke-WebRequest -Uri "https://$name/healthz" -UseBasicParsing -TimeoutSec 10).Content
+          curl.exe -fsS --max-time 10 --resolve "${name}:443:$ip" "https://$name/healthz"
+          if ($LASTEXITCODE -ne 0) { throw "the served client is not reachable over HTTPS" }
+          ""
           "stream: https://$name/"
           "### Open https://$name/" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
 

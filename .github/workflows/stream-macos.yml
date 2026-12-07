@@ -188,11 +188,14 @@ jobs:
             exit 1
           fi
           sudo "$TS" serve status
+          # The runner does not accept tailnet DNS, so resolve the node name
+          # through its tailnet IP instead of the system resolver.
+          ip=$("$TS" ip -4 | head -1)
           for i in $(seq 1 30); do
-            if curl -fsS "https://${name}/healthz" > /dev/null; then break; fi
+            if curl -fsS --max-time 5 --resolve "${name}:443:${ip}" "https://${name}/healthz" > /dev/null; then break; fi
             sleep 1
           done
-          curl -fsS "https://${name}/healthz"
+          curl -fsS --max-time 10 --resolve "${name}:443:${ip}" "https://${name}/healthz"
           echo
           echo "stream: https://${name}/"
           echo "### Open https://${name}/" >> "$GITHUB_STEP_SUMMARY"
