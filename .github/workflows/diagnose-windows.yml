@@ -101,6 +101,51 @@ jobs:
             } catch { "$($file.Name): $($_.Exception.Message)" }
           }
 
+      - name: Where do writes land
+        run: |
+          $root = "C:\gstreamer\1.0\msvc_x86_64"
+          $gst = "$root\bin\gst-launch-1.0.exe"
+          $dir = "C:\probe2"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          New-Item -ItemType Directory -Force "$env:TEMP\probe" | Out-Null
+
+          cmd /c "echo hello > $dir\cmdfile.txt"
+          "cmd write: $(Test-Path "$dir\cmdfile.txt")"
+
+          # 1. Backslash path, invoked through cmd.exe (rules out PowerShell quoting).
+          cmd /c "`"$gst`" -q videotestsrc num-buffers=1 ! filesink location=$dir\a.raw"
+          "a.raw: exit=$LASTEXITCODE exists=$(Test-Path "$dir\a.raw")"
+
+          # 2. Forward slashes.
+          & $gst -q videotestsrc num-buffers=1 ! filesink location=C:/probe2/b.raw
+          "b.raw: exit=$LASTEXITCODE exists=$(Test-Path "$dir\b.raw")"
+
+          # 3. Relative path with the working directory set.
+          Push-Location $dir
+          & $gst -q videotestsrc num-buffers=1 ! filesink location=c.raw
+          Pop-Location
+          "c.raw: exit=$LASTEXITCODE exists=$(Test-Path "$dir\c.raw")"
+
+          # 4. Temp directory.
+          & $gst -q videotestsrc num-buffers=1 ! filesink location="$env:TEMP\probe\d.raw"
+          "d.raw: exit=$LASTEXITCODE exists=$(Test-Path "$env:TEMP\probe\d.raw")"
+
+          # 5. Explicit EOS flag and a longer-lived pipeline.
+          & $gst -q -e videotestsrc num-buffers=5 ! filesink location="$dir\e.raw"
+          "e.raw: exit=$LASTEXITCODE exists=$(Test-Path "$dir\e.raw")"
+
+          "== listing $dir"
+          Get-ChildItem $dir | ForEach-Object { "{0} {1}" -f $_.Name, $_.Length }
+          "== listing $env:TEMP\probe"
+          Get-ChildItem "$env:TEMP\probe" | ForEach-Object { "{0} {1}" -f $_.Name, $_.Length }
+
+          "== searching for stray raw files"
+          foreach ($search in @($dir, "$env:TEMP", "C:\Users\runneradmin", "C:\Windows\Temp", "C:\ProgramData")) {
+            Get-ChildItem $search -Filter "*.raw" -Recurse -ErrorAction SilentlyContinue |
+              Select-Object -First 10 | ForEach-Object { "found: $($_.FullName) $($_.Length)" }
+          }
+          exit 0
+
       - uses: actions/upload-artifact@v7
         if: always()
         with:
