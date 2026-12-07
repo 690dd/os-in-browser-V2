@@ -152,10 +152,11 @@ fn install_geometry_probe(pad: &gst::Pad, geometry: Arc<Mutex<Geometry>>) {
         let Some(gst::PadProbeData::Event(event)) = info.data.as_ref() else {
             return gst::PadProbeReturn::Ok;
         };
-        let gst::EventView::Caps(caps) = event.view() else {
+        // `EventView::Caps` yields the caps *event*, not the caps payload.
+        let gst::EventView::Caps(caps_event) = event.view() else {
             return gst::PadProbeReturn::Ok;
         };
-        let Some(structure) = caps.structure(0) else {
+        let Some(structure) = caps_event.caps().structure(0) else {
             return gst::PadProbeReturn::Ok;
         };
 

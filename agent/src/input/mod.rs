@@ -51,7 +51,7 @@ pub fn spawn() -> Result<InputHandle> {
     std::thread::Builder::new()
         .name("osib-input".to_string())
         .spawn(move || match enigo_backend::Backend::new() {
-            Ok(mut backend) => {
+            Ok(backend) => {
                 let _ = ready_tx.send(Ok(()));
                 run(backend, rx);
             }
