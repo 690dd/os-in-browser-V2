@@ -11,6 +11,43 @@ import {
 
 export type SessionStatus = "connecting" | "waiting" | "streaming" | "error";
 
+/**
+ * How long the receiver may hold a decoded frame before playing it out.
+ *
+ * The browser default is adaptive and tends to grow, which adds latency on top
+ * of an already relayed path. The measured network jitter on the target
+ * deployment is ~15 ms, so 60 ms absorbs a burst or two without the underruns
+ * a zero target would cause. `playoutDelayHint` is the Chrome-specific
+ * predecessor and is expressed in seconds.
+ */
+const JITTER_BUFFER_TARGET_MS = 60;
+
+type ReceiverWithLatencyHints = RTCRtpReceiver & {
+  jitterBufferTarget?: number | null;
+  playoutDelayHint?: number | null;
+};
+
+/**
+ * Ask the receiver to play frames out as soon as they are decoded.
+ *
+ * The first frame and every subsequent input round trip are gated by this
+ * buffer, so lowering it is the cheapest client-side latency win. It is
+ * applied to every receiver because the track arrives after the peer
+ * connection is created.
+ */
+function preferLowLatencyPlayback(peerConnection: RTCPeerConnection) {
+  const tune = () => {
+    for (const receiver of peerConnection.getReceivers()) {
+      const hinted = receiver as ReceiverWithLatencyHints;
+      hinted.jitterBufferTarget = JITTER_BUFFER_TARGET_MS;
+      hinted.playoutDelayHint = 0;
+    }
+  };
+
+  peerConnection.addEventListener("track", tune);
+  tune();
+}
+
 export interface Session {
   readonly status: () => SessionStatus;
   readonly stream: () => MediaStream | null;
@@ -64,6 +101,7 @@ export function createSession(): Session {
     clearSession();
 
     let created: ConsumerSessionLike | null = null;
+    let tuned = false;
     try {
       created = api.createConsumerSession(id);
     } catch (cause) {
@@ -101,7 +139,13 @@ export function createSession(): Session {
     });
 
     created.addEventListener("rtcPeerConnectionChanged", () => {
-      setPeerConnection(created.rtcPeerConnection ?? null);
+      const peerConnection = created.rtcPeerConnection ?? null;
+      setPeerConnection(peerConnection);
+
+      if (peerConnection && !tuned) {
+        tuned = true;
+        preferLowLatencyPlayback(peerConnection);
+      }
     });
 
     created.addEventListener("error", (event) => {
@@ -148,7 +192,9 @@ export function createSession(): Session {
       reconnectionTimeout: 2500,
       // Tailscale already provides NAT traversal, so public STUN servers only
       // add startup latency and leak the client's address to third parties.
-      webrtcConfig: { iceServers: [], bundlePolicy: "max-bundle" },
+      // Pre-gather the host candidates so ICE can start as soon as the answer
+      // arrives instead of after the first trickle.
+      webrtcConfig: { iceServers: [], bundlePolicy: "max-bundle", iceCandidatePoolSize: 4 },
     };
 
     try {
