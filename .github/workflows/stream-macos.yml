@@ -18,7 +18,7 @@ on:
         required: false
       feature_rank:
         description: GST_PLUGIN_FEATURE_RANK for the agent
-        default: "vtenc_h264:0"
+        default: "vtenc_h264:0,vtenc_h264_hw:0"
         required: false
       debug:
         description: GST_DEBUG for the agent (empty in normal runs)
@@ -170,9 +170,9 @@ jobs:
 
       - name: Start the agent, verify and keep streaming
         env:
-          # Hosted macOS runners have no usable VideoToolbox session, so demote
-          # vtenc_h264 and let webrtcsink pick x264enc. Override to test other
-          # encoders.
+          # The package ships both vtenc_h264 variants, but VideoToolbox cannot
+          # open a session in the hosted VM (not-negotiated), so demote them and
+          # let webrtcsink pick x264enc. Override to test other encoders.
           GST_PLUGIN_FEATURE_RANK: ${{ inputs.feature_rank }}
           GST_DEBUG: ${{ inputs.debug }}
         run: |
