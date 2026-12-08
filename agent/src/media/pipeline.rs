@@ -16,6 +16,10 @@ pub struct PipelineHandle {
     pipeline: gst::Pipeline,
     /// The platform capture element. macOS screen capture fixes its output
     /// size when it starts, so a display-mode switch needs it restarted.
+    ///
+    /// The other backends follow the new mode by themselves, so this is only
+    /// built and used on macOS.
+    #[cfg(target_os = "macos")]
     capture: gst::Element,
     stopped: Arc<AtomicBool>,
 }
@@ -48,6 +52,7 @@ impl PipelineHandle {
         }
 
         let (video_source, video_description) = sources::video(config)?;
+        #[cfg(target_os = "macos")]
         let capture = video_source
             .by_name("video-capture")
             .context("video capture bin is missing its capture element")?;
@@ -88,7 +93,12 @@ impl PipelineHandle {
             });
         }
 
-        let handle = Self { pipeline, capture, stopped: Arc::new(AtomicBool::new(false)) };
+        let handle = Self {
+            pipeline,
+            #[cfg(target_os = "macos")]
+            capture,
+            stopped: Arc::new(AtomicBool::new(false)),
+        };
         handle.spawn_bus_watch();
 
         Ok(handle)
@@ -108,6 +118,7 @@ impl PipelineHandle {
     /// until the element restarts. The other backends pick the new size up by
     /// themselves, so they never pay for the hiccup. `webrtcsink` renegotiates
     /// the new caps with the viewer.
+    #[cfg(target_os = "macos")]
     pub fn restart_capture(&self) {
         if self.stopped.load(Ordering::Relaxed) {
             return;

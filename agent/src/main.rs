@@ -32,7 +32,7 @@ fn main() -> Result<()> {
         None
     };
 
-    let state = state::AppState::new(&config, Arc::clone(&geometry));
+    let state = state::AppState::new(&config, Arc::clone(&geometry), input.clone());
     let pipeline = media::PipelineHandle::build(&config, geometry, input)?;
     state.set_pipeline(pipeline);
 

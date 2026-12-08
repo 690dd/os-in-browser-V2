@@ -182,6 +182,7 @@ async fn set_window(
 
     let display = Arc::clone(&state.display);
     let geometry = Arc::clone(&state.geometry);
+    let input = state.input.clone();
     #[cfg(target_os = "macos")]
     let pipeline = state.clone();
 
@@ -204,6 +205,11 @@ async fn set_window(
 
             if let Ok(mut geometry) = geometry.lock() {
                 geometry.refresh_screen_size();
+            }
+
+            // The input backend may have cached the old display geometry.
+            if let Some(input) = input {
+                input.refresh();
             }
         }
     })

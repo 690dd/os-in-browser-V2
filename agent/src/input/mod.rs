@@ -25,10 +25,31 @@ pub struct Modifiers {
 /// and right.
 #[derive(Debug, Clone)]
 pub enum InputEvent {
-    Move { x: f64, y: f64 },
-    Button { button: u8, pressed: bool, x: f64, y: f64 },
-    Scroll { delta_x: f64, delta_y: f64 },
-    Key { keysym: String, pressed: bool, modifiers: Modifiers },
+    Move {
+        x: f64,
+        y: f64,
+    },
+    Button {
+        button: u8,
+        pressed: bool,
+        x: f64,
+        y: f64,
+    },
+    Scroll {
+        delta_x: f64,
+        delta_y: f64,
+    },
+    Key {
+        keysym: String,
+        pressed: bool,
+        modifiers: Modifiers,
+    },
+    /// Rebuild the platform backend so it re-reads the display geometry.
+    ///
+    /// The viewer-driven mode switch changes the screen size; a backend that
+    /// cached the old geometry (macOS `enigo` derives button positions from
+    /// the display height) then injects events at the wrong coordinates.
+    Refresh,
 }
 
 /// Cheap, cloneable handle to the dedicated input thread.
@@ -50,6 +71,11 @@ impl InputHandle {
         if tx.send(event).is_err() {
             tracing::warn!("input backend has stopped");
         }
+    }
+
+    /// Ask the input thread to rebuild its backend after a display change.
+    pub fn refresh(&self) {
+        self.send(InputEvent::Refresh);
     }
 }
 
@@ -83,6 +109,19 @@ pub fn spawn() -> Result<InputHandle> {
 
 fn run(mut backend: enigo_backend::Backend, rx: Receiver<InputEvent>) {
     while let Ok(event) = rx.recv() {
+        if matches!(event, InputEvent::Refresh) {
+            match enigo_backend::Backend::new() {
+                Ok(replacement) => {
+                    backend = replacement;
+                    tracing::info!("input backend re-read the display after a mode switch");
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "could not reinitialise the input backend");
+                }
+            }
+            continue;
+        }
+
         if let Err(error) = backend.apply(event) {
             tracing::warn!(%error, "input event failed");
         }

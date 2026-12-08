@@ -74,12 +74,42 @@ export function Viewer(props: ViewerProps) {
       return;
     }
 
-    const report = () => {
-      setReady(element.videoWidth > 0 && element.videoHeight > 0);
-      void reportViewport(element.videoWidth, element.videoHeight).catch(() => {
-        // The agent may not be reachable yet; the next event retries.
+    // The decoded size is not fixed: `webrtcsink` can downscale or grow it
+    // while congestion control adapts, and navigation events arrive in those
+    // decoded pixels. A stale report makes every pointer event land too far
+    // right or down, so also watch the frames instead of relying on `resize`
+    // alone.
+    let reportedWidth = 0;
+    let reportedHeight = 0;
+    const reportDecodedSize = () => {
+      const { videoWidth, videoHeight } = element;
+      if (videoWidth <= 0 || videoHeight <= 0) {
+        return;
+      }
+      if (videoWidth === reportedWidth && videoHeight === reportedHeight) {
+        return;
+      }
+
+      reportedWidth = videoWidth;
+      reportedHeight = videoHeight;
+      void reportViewport(videoWidth, videoHeight).catch(() => {
+        // The agent may not be reachable yet; the next frame retries.
       });
     };
+
+    const report = () => {
+      setReady(element.videoWidth > 0 && element.videoHeight > 0);
+      reportDecodedSize();
+    };
+
+    let frameHandle: number | undefined;
+    const watchFrame = () => {
+      reportDecodedSize();
+      frameHandle = element.requestVideoFrameCallback(watchFrame);
+    };
+    if ("requestVideoFrameCallback" in element) {
+      frameHandle = element.requestVideoFrameCallback(watchFrame);
+    }
 
     let resizeTimer: number | undefined;
 
@@ -112,6 +142,9 @@ export function Viewer(props: ViewerProps) {
 
       if (resizeTimer !== undefined) {
         window.clearTimeout(resizeTimer);
+      }
+      if (frameHandle !== undefined) {
+        element.cancelVideoFrameCallback(frameHandle);
       }
     };
   });

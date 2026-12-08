@@ -80,12 +80,17 @@ pub struct AppState {
     pub signalling_url: String,
     pub input_enabled: bool,
     pub match_viewer: bool,
+    pub input: Option<crate::input::InputHandle>,
     pipeline: Arc<Mutex<Option<PipelineHandle>>>,
     stopped: Arc<AtomicBool>,
 }
 
 impl AppState {
-    pub fn new(cfg: &Config, geometry: Arc<Mutex<Geometry>>) -> Self {
+    pub fn new(
+        cfg: &Config,
+        geometry: Arc<Mutex<Geometry>>,
+        input: Option<crate::input::InputHandle>,
+    ) -> Self {
         Self {
             started: Instant::now(),
             instance_id: uuid::Uuid::new_v4().to_string(),
@@ -94,6 +99,7 @@ impl AppState {
             signalling_url: format!("ws://{}:{}/", cfg.signalling_host, cfg.signalling_port),
             input_enabled: cfg.allow_input,
             match_viewer: cfg.match_viewer,
+            input,
             pipeline: Arc::new(Mutex::new(None)),
             stopped: Arc::new(AtomicBool::new(false)),
         }
@@ -106,6 +112,7 @@ impl AppState {
     }
 
     /// Ask the live pipeline to re-read the display after a mode switch.
+    #[cfg(target_os = "macos")]
     pub fn restart_capture(&self) {
         if let Ok(slot) = self.pipeline.lock()
             && let Some(pipeline) = slot.as_ref()
