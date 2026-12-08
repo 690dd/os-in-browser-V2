@@ -16,6 +16,14 @@ on:
         description: Minutes to keep the stream up (1-300)
         default: "60"
         required: false
+      feature_rank:
+        description: GST_PLUGIN_FEATURE_RANK for the agent
+        default: "vtenc_h264:0"
+        required: false
+      debug:
+        description: GST_DEBUG for the agent (empty in normal runs)
+        default: ""
+        required: false
 
 permissions:
   contents: read
@@ -59,6 +67,19 @@ jobs:
           base="https://gstreamer.freedesktop.org/data/pkg/osx/$version"
           curl -fL "$base/gstreamer-1.0-$version-universal.pkg" -o /tmp/gstreamer.pkg
           sudo installer -pkg /tmp/gstreamer.pkg -target /
+
+      - name: Inspect H.264 encoders
+        run: |
+          set -euo pipefail
+          bin="/Library/Frameworks/GStreamer.framework/Versions/1.0/bin"
+          "$bin/gst-inspect-1.0" --version
+          "$bin/gst-inspect-1.0" | grep -Ei "h264|264enc" || true
+          for enc in vtenc_h264 x264enc openh264enc; do
+            if "$bin/gst-inspect-1.0" "$enc" >/dev/null 2>&1; then
+              echo "--- $enc"
+              "$bin/gst-inspect-1.0" "$enc" | grep -E "Rank|Long-name" | head -3 || true
+            fi
+          done
 
       - name: Fetch the packaged agent
         env:
@@ -148,15 +169,20 @@ jobs:
           echo "### Open https://${name}/" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Start the agent, verify and keep streaming
+        env:
+          # Hosted macOS runners have no usable VideoToolbox session, so demote
+          # vtenc_h264 and let webrtcsink pick x264enc. Override to test other
+          # encoders.
+          GST_PLUGIN_FEATURE_RANK: ${{ inputs.feature_rank }}
+          GST_DEBUG: ${{ inputs.debug }}
         run: |
           set -euo pipefail
           export DYLD_FALLBACK_LIBRARY_PATH="/Library/Frameworks/GStreamer.framework/Versions/1.0/lib"
           export GST_PLUGIN_SYSTEM_PATH="/Library/Frameworks/GStreamer.framework/Versions/1.0/lib/gstreamer-1.0"
 
           cd "${AGENT_DIR}"
-          # The GStreamer macOS package ships x264enc but not vtenc_h264, and
-          # webrtcsink otherwise picks VP8 (4 Mbit/s at 768p). x264 reproduces
-          # the same ~0.5-2 Mbit/s H.264 stream the other runners send.
+          # Pin H.264 so the runner sends the same low-bitrate profile as the
+          # other runners instead of falling back to VP8.
           ./osib-agent --bind 127.0.0.1:8080 --allow-input=true --codecs h264 \
             > /tmp/agent.log 2>&1 &
           agent_pid=$!
