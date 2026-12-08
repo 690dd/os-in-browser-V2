@@ -12,7 +12,7 @@ use crate::state::Geometry;
 fn modifiers(structure: &gst::StructureRef) -> Modifiers {
     use gst_video::NavigationModifierType as Mask;
 
-    let Some(state) = structure.get::<Mask>("state") else {
+    let Ok(state) = structure.get::<Mask>("state") else {
         return Modifiers::default();
     };
 
