@@ -61,7 +61,7 @@ checked locally against a mock signalling peer.
 | Runner | Desktop session | Codec | Verified on 2026-12-08 |
 | --- | --- | --- | --- |
 | `ubuntu-26.04` | Xvfb + openbox + xterm | H.264 | 1440×900@60, typing + drag, 226 ms RTT |
-| `windows-latest` | Session 2, `explorer.exe`, 1024×768 | H.264 | 60 fps, pointer + typing in Notepad, 245 ms RTT |
+| `windows-latest` | Session 2, `explorer.exe`, 1024×768 | H.264 | 60 fps, pointer + typing in Notepad, 245–314 ms RTT |
 | `macos-latest` (arm64) | Logged-in GUI session, 1024×768 | H.264 (`x264enc`) | 60 fps, pointer + typing in Terminal, 175–315 ms RTT |
 
 The hosted images provide a logged-in desktop even though the job runs
@@ -108,8 +108,8 @@ The two halves are tested independently, without shipping an Electron client:
   runtime install, the release download, the tailnet join and the HTTPS
   certificate. GitHub runs the job in session 2 with `explorer.exe`, not session
   0, so `d3d11screencapturesrc` negotiated 1024×768 BGRA on the Microsoft Basic
-  Render Driver. The client in Brave decoded H.264 at 60 fps, about 0.5 Mbit/s,
-  with a 245 ms round trip over DERP. Clicking moved the desktop pointer and
+  Render Driver. The client in Brave decoded H.264 at 60 fps, about 0.2–0.5 Mbit/s,
+  with a 245–314 ms round trip over DERP. Clicking moved the desktop pointer and
   typing appeared in Notepad; both steps were captured from Brave.
 - **macOS runner** — a `stream-macos.yml` dispatch on `macos-latest` (arm64)
   reached agent-ready in **65 s**. The logged-in GUI session (Finder, Dock)
