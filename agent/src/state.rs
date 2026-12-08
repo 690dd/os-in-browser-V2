@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use crate::config::Config;
-use crate::media::PipelineHandle;
+use crate::media::{DisplayController, PipelineHandle};
 
 /// Geometry used to translate browser video coordinates back to host screen
 /// coordinates.
@@ -38,6 +38,14 @@ impl Geometry {
         }
     }
 
+    /// Re-read the primary screen size after a display-mode change.
+    pub fn refresh_screen_size(&mut self) {
+        if let Some((width, height)) = crate::input::screen_size() {
+            self.screen_width = width;
+            self.screen_height = height;
+        }
+    }
+
     pub fn map_to_screen(&self, x: f64, y: f64) -> (f64, f64) {
         let (video_width, video_height) = if self.reported_width > 0 && self.reported_height > 0 {
             (self.reported_width, self.reported_height)
@@ -68,8 +76,10 @@ pub struct AppState {
     pub started: Instant,
     pub instance_id: String,
     pub geometry: Arc<Mutex<Geometry>>,
+    pub display: Arc<DisplayController>,
     pub signalling_url: String,
     pub input_enabled: bool,
+    pub match_viewer: bool,
     pipeline: Arc<Mutex<Option<PipelineHandle>>>,
     stopped: Arc<AtomicBool>,
 }
@@ -80,8 +90,10 @@ impl AppState {
             started: Instant::now(),
             instance_id: uuid::Uuid::new_v4().to_string(),
             geometry,
+            display: Arc::new(DisplayController::default()),
             signalling_url: format!("ws://{}:{}/", cfg.signalling_host, cfg.signalling_port),
             input_enabled: cfg.allow_input,
+            match_viewer: cfg.match_viewer,
             pipeline: Arc::new(Mutex::new(None)),
             stopped: Arc::new(AtomicBool::new(false)),
         }

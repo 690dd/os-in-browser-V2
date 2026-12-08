@@ -31,7 +31,7 @@ impl PipelineHandle {
 
         configure_webrtcsink(&webrtcsink, config)?;
         relax_h264_level(&webrtcsink);
-        pin_x264_baseline(&webrtcsink);
+        pin_x264_baseline(&webrtcsink, config);
         pipeline.add(&webrtcsink)?;
 
         let video_pad = webrtcsink
@@ -138,8 +138,8 @@ fn configure_webrtcsink(webrtcsink: &gst::Element, config: &Config) -> Result<()
     webrtcsink.set_property("signalling-server-host", config.signalling_host.as_str());
     webrtcsink.set_property("signalling-server-port", u32::from(config.signalling_port));
     webrtcsink.set_property("enable-control-data-channel", config.allow_input);
-    webrtcsink.set_property("do-fec", false);
-    webrtcsink.set_property("do-retransmission", true);
+    webrtcsink.set_property("do-fec", config.fec);
+    webrtcsink.set_property("do-retransmission", config.retransmission);
     webrtcsink.set_property_from_str("congestion-control", "gcc");
     webrtcsink.set_property("min-bitrate", config.min_bitrate);
     webrtcsink.set_property("max-bitrate", config.max_bitrate);
@@ -209,22 +209,48 @@ fn relax_h264_level(webrtcsink: &gst::Element) {
 /// it emit High. Disabling CABAC yields constrained baseline, which is what
 /// the sink negotiates. x264 runs with `tune=zerolatency`, so it emits no
 /// B-frames and loses nothing from baseline here.
-fn pin_x264_baseline(webrtcsink: &gst::Element) {
-    webrtcsink.connect("encoder-setup", false, |values| {
-        if let Some(encoder) = values.get(2).and_then(|value| value.get::<gst::Element>().ok())
-            && encoder.factory().is_some_and(|factory| factory.name().as_str() == "x264enc")
-        {
-            if encoder.find_property("cabac").is_some() {
-                encoder.set_property("cabac", false);
+fn pin_x264_baseline(webrtcsink: &gst::Element, config: &Config) {
+    let key_int_max = config.key_int_max;
+
+    webrtcsink.connect("encoder-setup", false, move |values| {
+        if let Some(encoder) = values.get(2).and_then(|value| value.get::<gst::Element>().ok()) {
+            if encoder.factory().is_some_and(|factory| factory.name().as_str() == "x264enc") {
+                if encoder.find_property("cabac").is_some() {
+                    encoder.set_property("cabac", false);
+                }
+                if encoder.find_property("dct8x8").is_some() {
+                    encoder.set_property("dct8x8", false);
+                }
             }
-            if encoder.find_property("dct8x8").is_some() {
-                encoder.set_property("dct8x8", false);
+
+            if key_int_max > 0 {
+                set_keyframe_interval(&encoder, key_int_max);
             }
         }
 
         // The signal returns gboolean; returning None here panics the caller.
         Some(gst::glib::Value::from(false))
     });
+}
+
+/// Set whichever keyframe-distance property the negotiated encoder exposes.
+///
+/// `x264enc` calls it `key-int-max`, VP8/VP9 call it `keyframe-max-dist` and
+/// some AV1 encoders use `gop-size`. The knob is off by default because a
+/// shorter interval costs bitrate, and `webrtcsink` already requests a
+/// keyframe for every new consumer.
+fn set_keyframe_interval(encoder: &gst::Element, frames: u32) {
+    for property in ["key-int-max", "keyframe-max-dist", "gop-size"] {
+        if encoder.find_property(property).is_some() {
+            encoder.set_property(property, frames);
+            return;
+        }
+    }
+
+    tracing::debug!(
+        encoder = %encoder.name(),
+        "encoder exposes no keyframe-distance property"
+    );
 }
 
 fn relax_h264_caps(element: &gst::Element) {

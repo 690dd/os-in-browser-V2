@@ -26,6 +26,14 @@ pub struct Config {
     /// screen-capture element always captures the main display.
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub monitor: u32,
+    /// Switch the host display to a mode that matches the viewer's window.
+    pub match_viewer: bool,
+    /// Retransmit lost RTP packets (WebRTC NACK).
+    pub retransmission: bool,
+    /// Enable WebRTC forward error correction.
+    pub fec: bool,
+    /// Distance between keyframes in frames; zero leaves the encoder default.
+    pub key_int_max: u32,
 }
 
 impl Config {
@@ -41,6 +49,9 @@ impl Config {
         }
         if cli.start_bitrate < cli.min_bitrate || cli.start_bitrate > cli.max_bitrate {
             bail!("--start-bitrate must be between --min-bitrate and --max-bitrate");
+        }
+        if cli.key_int_max > 3600 {
+            bail!("--key-int-max must be at most 3600 frames");
         }
 
         let codecs = normalize_codecs(&cli.codecs)?;
@@ -73,6 +84,10 @@ impl Config {
             allow_input: cli.allow_input,
             use_damage: cli.use_damage,
             monitor: cli.monitor,
+            match_viewer: cli.match_viewer,
+            retransmission: cli.retransmission,
+            fec: cli.fec,
+            key_int_max: cli.key_int_max,
         })
     }
 

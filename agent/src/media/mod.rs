@@ -1,7 +1,11 @@
+mod display;
 mod navigation;
 mod pipeline;
 mod sources;
 
+pub use display::{
+    DisplayController, DisplayInfo, DisplayMode, DisplayOutcome, info as display_info,
+};
 pub use pipeline::PipelineHandle;
 
 /// Initialise GStreamer and statically register the Rust RTP and WebRTC plugins.

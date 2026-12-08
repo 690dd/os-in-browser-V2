@@ -1,5 +1,7 @@
 mod proxy;
 
+use std::sync::Arc;
+
 use axum::{
     Json, Router,
     extract::{State, ws::WebSocketUpgrade},
@@ -14,6 +16,7 @@ use tower_http::{
 };
 
 use crate::config::Config;
+use crate::media::{self, DisplayInfo, DisplayMode};
 use crate::state::AppState;
 
 pub async fn run(config: Config, state: AppState) -> anyhow::Result<()> {
@@ -24,6 +27,8 @@ pub async fn run(config: Config, state: AppState) -> anyhow::Result<()> {
         .route("/healthz", get(healthz))
         .route("/api/info", get(info))
         .route("/api/viewport", post(set_viewport))
+        .route("/api/window", post(set_window))
+        .route("/api/display", get(display))
         .route("/api/clipboard", get(clipboard_get).post(clipboard_set))
         .route("/webrtc", get(websocket))
         .fallback_service(static_files)
@@ -118,6 +123,110 @@ async fn set_viewport(
     StatusCode::NO_CONTENT
 }
 
+#[derive(Deserialize)]
+struct WindowRequest {
+    width: u32,
+    height: u32,
+    #[serde(default = "default_dpr")]
+    dpr: f64,
+}
+
+fn default_dpr() -> f64 {
+    1.0
+}
+
+/// Convert the viewer's CSS-pixel window into a physical-pixel target.
+fn desired_display(request: WindowRequest) -> Option<DisplayMode> {
+    const MAX_SIDE: u32 = 16_384;
+    const MAX_PHYSICAL: f64 = 32_768.0;
+
+    if request.width == 0
+        || request.height == 0
+        || request.width > MAX_SIDE
+        || request.height > MAX_SIDE
+    {
+        return None;
+    }
+
+    let dpr = if request.dpr.is_finite() && request.dpr > 0.0 {
+        request.dpr.clamp(0.5, 4.0)
+    } else {
+        1.0
+    };
+
+    let width = (f64::from(request.width) * dpr).round();
+    let height = (f64::from(request.height) * dpr).round();
+
+    if !(1.0..=MAX_PHYSICAL).contains(&width) || !(1.0..=MAX_PHYSICAL).contains(&height) {
+        return None;
+    }
+
+    Some(DisplayMode::new(width as u32, height as u32))
+}
+
+async fn set_window(
+    State(state): State<AppState>,
+    Json(request): Json<WindowRequest>,
+) -> StatusCode {
+    let Some(desired) = desired_display(request) else {
+        return StatusCode::BAD_REQUEST;
+    };
+
+    if !state.match_viewer {
+        return StatusCode::NO_CONTENT;
+    }
+
+    if !state.display.claim(desired) {
+        return StatusCode::NO_CONTENT;
+    }
+
+    let display = Arc::clone(&state.display);
+    let geometry = Arc::clone(&state.geometry);
+
+    // Display reconfiguration can take a few hundred milliseconds, so keep it
+    // off the HTTP worker. Failure is logged by `DisplayController::apply`.
+    let _handle = tokio::task::spawn_blocking(move || {
+        let outcome = display.apply(desired);
+
+        if outcome.switched()
+            && let Ok(mut geometry) = geometry.lock()
+        {
+            geometry.refresh_screen_size();
+        }
+    });
+
+    StatusCode::NO_CONTENT
+}
+
+#[derive(Serialize)]
+struct DisplayResponse {
+    supported: bool,
+    current: Option<DisplayMode>,
+    modes: Vec<DisplayMode>,
+    detail: String,
+    desired: Option<DisplayMode>,
+    last_change: Option<String>,
+}
+
+async fn display(State(state): State<AppState>) -> Json<DisplayResponse> {
+    let info =
+        tokio::task::spawn_blocking(media::display_info).await.unwrap_or_else(|_| DisplayInfo {
+            supported: false,
+            current: None,
+            modes: Vec::new(),
+            detail: "display query failed".to_string(),
+        });
+
+    Json(DisplayResponse {
+        supported: info.supported,
+        current: info.current,
+        modes: info.modes,
+        detail: info.detail,
+        desired: state.display.desired(),
+        last_change: state.display.last(),
+    })
+}
+
 async fn websocket(ws: WebSocketUpgrade, State(state): State<AppState>) -> impl IntoResponse {
     ws.on_upgrade(move |socket| proxy::proxy(socket, state.signalling_url.clone()))
 }
@@ -158,5 +267,23 @@ async fn shutdown_signal() {
     tokio::select! {
         _ = ctrl_c => {}
         _ = terminate => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_size_is_converted_to_physical_pixels() {
+        let desired = desired_display(WindowRequest { width: 1280, height: 720, dpr: 2.0 });
+
+        assert_eq!(desired, Some(DisplayMode::new(2560, 1440)));
+    }
+
+    #[test]
+    fn zero_or_absurd_window_sizes_are_rejected() {
+        assert_eq!(desired_display(WindowRequest { width: 0, height: 720, dpr: 1.0 }), None);
+        assert_eq!(desired_display(WindowRequest { width: 40_000, height: 720, dpr: 1.0 }), None);
     }
 }

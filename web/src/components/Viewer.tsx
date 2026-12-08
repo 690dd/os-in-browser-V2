@@ -1,6 +1,6 @@
 import { createEffect, createSignal, onSettled, Show } from "solid-js";
 
-import { reportViewport } from "../lib/api";
+import { reportViewport, reportWindow } from "../lib/api";
 import type { RemoteControllerLike } from "../lib/types";
 
 interface ViewerProps {
@@ -81,13 +81,38 @@ export function Viewer(props: ViewerProps) {
       });
     };
 
+    let resizeTimer: number | undefined;
+
+    const reportWindowSize = () => {
+      void reportWindow(window.innerWidth, window.innerHeight, window.devicePixelRatio).catch(
+        () => {
+          // Older agents do not implement /api/window; this is best effort.
+        },
+      );
+    };
+
+    const scheduleWindowReport = () => {
+      if (resizeTimer !== undefined) {
+        window.clearTimeout(resizeTimer);
+      }
+
+      resizeTimer = window.setTimeout(reportWindowSize, 150);
+    };
+
     element.addEventListener("loadedmetadata", report);
     element.addEventListener("resize", report);
+    window.addEventListener("resize", scheduleWindowReport);
     report();
+    reportWindowSize();
 
     return () => {
       element.removeEventListener("loadedmetadata", report);
       element.removeEventListener("resize", report);
+      window.removeEventListener("resize", scheduleWindowReport);
+
+      if (resizeTimer !== undefined) {
+        window.clearTimeout(resizeTimer);
+      }
     };
   });
 

@@ -78,4 +78,52 @@ pub struct Cli {
     /// Monitor index to capture, starting at zero (platform dependent).
     #[arg(long, env = "OSIB_MONITOR", default_value_t = 0)]
     pub monitor: u32,
+
+    /// Resize the host display to match the viewer's window when supported.
+    ///
+    /// The agent only switches to an existing mode with a matching aspect
+    /// ratio and a size that fits the viewer. Pass `--match-viewer=false` to
+    /// keep the host's current display mode.
+    #[arg(
+        long,
+        env = "OSIB_MATCH_VIEWER",
+        default_value_t = true,
+        action = clap::ArgAction::Set,
+        num_args = 0..=1,
+        default_missing_value = "true"
+    )]
+    pub match_viewer: bool,
+
+    /// Ask the network stack to retransmit lost RTP packets.
+    #[arg(
+        long,
+        env = "OSIB_RETRANSMISSION",
+        default_value_t = true,
+        action = clap::ArgAction::Set,
+        num_args = 0..=1,
+        default_missing_value = "true"
+    )]
+    pub retransmission: bool,
+
+    /// Enable forward error correction on the WebRTC RTP stream.
+    ///
+    /// FEC recovers from loss without a retransmission round trip, but adds
+    /// bandwidth and is usually unnecessary on a healthy Tailscale path.
+    #[arg(
+        long,
+        env = "OSIB_FEC",
+        default_value_t = false,
+        action = clap::ArgAction::Set,
+        num_args = 0..=1,
+        default_missing_value = "true"
+    )]
+    pub fec: bool,
+
+    /// Maximum distance between keyframes, in frames (0 uses the encoder default).
+    ///
+    /// A shorter interval helps a decoder recover after heavy loss at the cost
+    /// of a larger bitrate. It does not affect the first frame, which
+    /// `webrtcsink` requests explicitly for every new consumer.
+    #[arg(long, env = "OSIB_KEY_INT_MAX", default_value_t = 0)]
+    pub key_int_max: u32,
 }
