@@ -42,7 +42,7 @@ checked locally against a mock signalling peer.
 | GStreamer 1.28 pipeline (`webrtcsink`) | Implemented | Static plugin registration, GCC, FEC off, retransmission on |
 | Linux capture (`ximagesrc`) | Validated | Whole X screen; X11 only (XWayland works) |
 | Windows capture (`d3d11screencapturesrc`, `gdiscreencapsrc` fallback) | Validated | Hosted `windows-latest` session 2; the host mode is reported at runtime (1440×900 on the Dec 2026 image); monitor index supported |
-| macOS capture (`avfvideosrc` screen capture) | Validated | Hosted `macos-latest` GUI session, 1024×768 (single mode); cursor capture enabled |
+| macOS capture (`avfvideosrc` screen capture) | Validated | Hosted `macos-latest` GUI session defaults to 1024×768 and exposes 4:3/16:9 modes (no 16:10); cursor capture enabled |
 | Input injection (mouse, wheel, keyboard) | Validated (Linux, Windows, macOS) | `enigo` backend; drag + typing verified over the tailnet on all three; US layout assumed on Windows/macOS |
 | Browser client (SolidJS 2 + `gstwebrtc-api`) | Implemented | Auto-connect, reconnect, stats, fullscreen |
 | Black letterboxing / correct aspect ratio | Implemented | `object-fit: contain` on a black stage |
@@ -64,7 +64,7 @@ checked locally against a mock signalling peer.
 | --- | --- | --- | --- |
 | `ubuntu-26.04` | Xvfb + openbox + xterm | H.264 | 1440×900@60, typing + drag, 226 ms RTT |
 | `windows-latest` | Session 2, `explorer.exe`, 1440×900 (Dec 2026 image; earlier images 1024×768) | H.264 | 60 fps, pointer + typing + Ctrl shortcuts in Notepad, 150–314 ms RTT |
-| `macos-latest` (arm64) | Logged-in GUI session, 1024×768 (single mode) | H.264 (`x264enc`) | 60 fps, pointer + typing + Ctrl/Cmd shortcuts in Terminal, 175–315 ms RTT |
+| `macos-latest` (arm64) | Logged-in GUI session, 1024×768 default (4:3 and 16:9 modes) | H.264 (`x264enc`) | 60 fps, pointer + typing + Ctrl/Cmd shortcuts in Terminal, 175–315 ms RTT |
 
 The hosted images provide a logged-in desktop even though the job runs
 non-interactively: Windows runners execute in the active console session (not
@@ -460,7 +460,7 @@ node web/e2e/agent-smoke.mjs --url http://127.0.0.1:8080
 - One viewer at a time. There is no input arbitration between clients.
 - The first viewer decides the display mode, and the switch is one-shot.
   Resizing the window later does not reconfigure a running capture. The hosted
-  macOS image exposes only 1024×768, so a viewer with a different aspect ratio
+  macOS image defaults to 1024×768 and has no 16:10 modes, so a 16:10 viewer
   keeps the current mode; `GET /api/display` reports the current mode, the
   available modes and the last decision. Browser-reserved shortcuts such as
   `Ctrl+W` cannot be intercepted by the page.

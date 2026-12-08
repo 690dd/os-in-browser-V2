@@ -101,7 +101,11 @@ Conclusions from these numbers:
   code change in the agent.
 
 The viewer-window display matching changes the capture size when the platform
-offers a suitable mode. On the Dec 2026 `windows-latest` image that is a real
-switch (for example 1440×900 → 1600×900); on `macos-latest` only 1024×768 is
-available, so `GET /api/display` reports `Unchanged` with
-`no 1.600:1 mode fits the requested 1600×1000` instead of pretending to match.
+offers a suitable mode. On the Dec 2026 `windows-latest` image, a 1600×900
+viewport switched the capture from 1440×900 to 1600×900: `GET /api/display`
+reported `switched to 1600x900` and `/api/info` then reported 1600×900 for the
+capture, the screen and the browser. `macos-latest` boots at 1024×768 and
+advertises 4:3 and 16:9 modes (800×600 through 1920×1080) but no 16:10 mode, so
+a 1600×1000 window correctly reports `Unchanged` with
+`no 1.612:1 mode fits` instead of pretending to match, while a 16:9 window
+matches 1600×900.
