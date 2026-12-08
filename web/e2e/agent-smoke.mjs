@@ -28,6 +28,10 @@ const EXPECT_CENTRE = args.get("expect-centre") ?? null;
 // xterm, which proves modifier state survives the browser -> WebRTC -> agent
 // path instead of merely proving that a key arrived.
 const KEYS_FILE = args.get("keys-file") ?? null;
+// When set, read the host cursor after the click and require it to be where
+// the click was mapped. This catches input backends that post a button at the
+// pointer's *previous* position instead of the coordinates the agent passed.
+const POINTER_CHECK = args.get("pointer-check") === "true";
 const OUT = args.get("out") ?? "e2e-artifacts";
 // Window size in CSS pixels. The agent matches the host display to the first
 // viewer, so on platforms with several modes this decides the capture size.
@@ -49,6 +53,57 @@ if (!CHROME) {
 mkdirSync(OUT, { recursive: true });
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/// Read the host cursor in the same top-left screen coordinates the agent uses.
+function readCursor() {
+  if (process.platform === "darwin") {
+    const script = [
+      "import ctypes, ctypes.util",
+      'cg = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreGraphics"))',
+      "class P(ctypes.Structure):",
+      '    _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]',
+      "cg.CGEventCreate.restype = ctypes.c_void_p",
+      "cg.CGEventCreate.argtypes = [ctypes.c_void_p]",
+      "cg.CGEventGetLocation.restype = P",
+      "cg.CGEventGetLocation.argtypes = [ctypes.c_void_p]",
+      "p = cg.CGEventGetLocation(cg.CGEventCreate(None))",
+      "print(round(p.x), round(p.y))",
+    ].join("\n");
+    const result = spawnSync("python3", ["-c", script], { encoding: "utf8" });
+    if (result.status !== 0) {
+      throw new Error(`could not read the cursor: ${result.stderr || result.error}`);
+    }
+    const [x, y] = result.stdout.trim().split(/\s+/).map(Number);
+    return { x, y };
+  }
+
+  if (process.platform === "linux") {
+    const result = spawnSync("xdotool", ["getmouselocation", "--shell"], {
+      encoding: "utf8",
+    });
+    if (result.status !== 0) {
+      throw new Error(`could not read the cursor: ${result.stderr || result.error}`);
+    }
+    const values = new Map(
+      result.stdout
+        .trim()
+        .split(/\n/)
+        .map((line) => line.split("=")),
+    );
+    return { x: Number(values.get("X")), y: Number(values.get("Y")) };
+  }
+
+  const result = spawnSync("powershell", [
+    "-NoProfile",
+    "-Command",
+    "Add-Type -AssemblyName System.Windows.Forms; $p=[System.Windows.Forms.Cursor]::Position; Write-Output \"$($p.X) $($p.Y)\"",
+  ], { encoding: "utf8" });
+  if (result.status !== 0) {
+    throw new Error(`could not read the cursor: ${result.stderr || result.error}`);
+  }
+  const [x, y] = result.stdout.trim().split(/\s+/).map(Number);
+  return { x, y };
+}
 
 async function waitFor(fn, timeoutMs, label, intervalMs = 250) {
   const deadline = Date.now() + timeoutMs;
@@ -436,10 +491,41 @@ async function main() {
     clickCount: 1,
   });
   await sleep(500);
-  report("pointer", {
+  const pointer = {
     expectedX: Math.round(click.x * (decoded.width / decoded.rect.width)),
     expectedY: Math.round(click.y * (decoded.height / decoded.rect.height)),
-  });
+  };
+
+  if (POINTER_CHECK) {
+    const actual = readCursor();
+    const expectedScreenX = Math.round(
+      (pointer.expectedX * geometry.video.screen_width) / geometry.video.reported_width,
+    );
+    const expectedScreenY = Math.round(
+      (pointer.expectedY * geometry.video.screen_height) / geometry.video.reported_height,
+    );
+    report("pointer", {
+      ...pointer,
+      expectedScreenX,
+      expectedScreenY,
+      actualX: actual.x,
+      actualY: actual.y,
+    });
+
+    // The move and the button use the same mapped point, so a press must not
+    // relocate the pointer. More than a few pixels means the backend posted
+    // the button somewhere else (the enigo 0.6 macOS display-height bug).
+    if (
+      Math.abs(actual.x - expectedScreenX) > 4 ||
+      Math.abs(actual.y - expectedScreenY) > 4
+    ) {
+      throw new Error(
+        `click landed at ${actual.x},${actual.y}; expected ${expectedScreenX},${expectedScreenY}`,
+      );
+    }
+  } else {
+    report("pointer", pointer);
+  }
 
   if (KEYS_FILE) {
     // The click above focuses the recording window. Ctrl+A must reach the host

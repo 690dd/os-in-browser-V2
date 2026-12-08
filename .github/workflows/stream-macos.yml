@@ -276,7 +276,7 @@ jobs:
           node --version
           # The agent runs from AGENT_DIR; the e2e script lives in the checkout.
           node "$GITHUB_WORKSPACE/web/e2e/agent-smoke.mjs" --url http://127.0.0.1:8080 --out /tmp/e2e \
-            --viewport 1600x900
+            --viewport 1600x900 --pointer-check true
           echo "e2e: passed"
 
           echo "streaming for ${MINUTES}m"

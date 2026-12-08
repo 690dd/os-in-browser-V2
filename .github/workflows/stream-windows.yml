@@ -249,7 +249,7 @@ jobs:
           New-Item -ItemType Directory -Force "$env:TEMP\e2e" | Out-Null
           node --version
           node web/e2e/agent-smoke.mjs --url http://127.0.0.1:8080 --out "$env:TEMP\e2e" `
-            --viewport 1600x900
+            --viewport 1600x900 --pointer-check true
           if ($LASTEXITCODE -ne 0) {
             "::error::end-to-end check failed"
             Get-Content "$env:AGENT_DIR\agent.err.log" -Tail 150
