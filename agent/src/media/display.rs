@@ -273,7 +273,7 @@ mod platform {
 
                 outputs.push(Output {
                     name: tokens[0].to_string(),
-                    primary: tokens.iter().any(|token| *token == "primary"),
+                    primary: tokens.contains(&"primary"),
                     current: tokens.iter().find_map(|token| parse_size(token)),
                     modes: Vec::new(),
                 });
