@@ -1,11 +1,65 @@
 use enigo::Key;
 
+use crate::input::Modifiers;
+
+/// Keysyms that represent a modifier key rather than a character or action.
+///
+/// Modifier keys are never injected by themselves. Instead, every key event
+/// carries the modifier state the browser reported, and the backend applies
+/// that state around the key. This keeps the host keyboard consistent even
+/// when a key-up is lost on a high-latency path and avoids depending on the
+/// platform chord bookkeeping of individual backends.
+pub fn is_modifier(name: &str) -> bool {
+    matches!(
+        name,
+        "Shift_L"
+            | "Shift_R"
+            | "Control_L"
+            | "Control_R"
+            | "Alt_L"
+            | "Alt_R"
+            | "ISO_Level3_Shift"
+            | "Meta_L"
+            | "Meta_R"
+            | "Super_L"
+            | "Super_R"
+            | "Hyper_L"
+            | "Hyper_R"
+            | "Caps_Lock"
+            | "Num_Lock"
+            | "Scroll_Lock"
+    )
+}
+
+/// The platform's modifier keys for the state reported by the browser.
+///
+/// Order matters only cosmetically; `enigo` applies each named modifier to its
+/// internal chord state, so `Ctrl+Shift+A` is ordered the way the user would
+/// normally press it.
+pub fn modifier_keys(modifiers: Modifiers) -> Vec<Key> {
+    let mut keys = Vec::with_capacity(4);
+
+    if modifiers.control {
+        keys.push(Key::Control);
+    }
+    if modifiers.alt {
+        keys.push(Key::Alt);
+    }
+    if modifiers.shift {
+        keys.push(Key::Shift);
+    }
+    if modifiers.meta {
+        keys.push(Key::Meta);
+    }
+
+    keys
+}
+
 /// Convert an X11 keysym name (as sent by `gstwebrtc-api`) to an `enigo` key.
 ///
 /// `gstwebrtc-api` already normalises browser `KeyboardEvent`s to X11 keysym
 /// names, so this is the only keyboard format the agent needs to understand.
-/// The client sends modifier keys as their own press/release events, which
-/// means the host keyboard state is correct when a shifted key arrives.
+/// Modifier keys are handled separately through [`modifier_keys`].
 #[cfg(target_os = "linux")]
 pub fn to_enigo_key(name: &str) -> Option<Key> {
     let keysym = xkbcommon::xkb::keysym_from_name(name, xkbcommon::xkb::KEYSYM_NO_FLAGS);
@@ -22,8 +76,9 @@ pub fn to_enigo_key(name: &str) -> Option<Key> {
 /// Convert an X11 keysym name to an `enigo` key on Windows and macOS.
 ///
 /// Those backends do not consume X11 keysyms, so names are mapped to the
-/// physical key that produces the character on a US layout. Modifier keys are
-/// injected separately, so shifted characters resolve correctly.
+/// physical key that produces the character on a US layout. Modifier state is
+/// injected separately from `modifier_state`, so shifted characters resolve
+/// through the same named keys.
 #[cfg(not(target_os = "linux"))]
 pub fn to_enigo_key(name: &str) -> Option<Key> {
     match canonical(name)? {
@@ -330,4 +385,52 @@ fn special_key(special: Special) -> Option<Key> {
     };
 
     Some(Key::Other(keycode))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn modifier_keysyms_are_recognised() {
+        for name in [
+            "Shift_L",
+            "Shift_R",
+            "Control_L",
+            "Control_R",
+            "Alt_L",
+            "Alt_R",
+            "Meta_L",
+            "Super_L",
+            "Caps_Lock",
+        ] {
+            assert!(is_modifier(name), "{name} should be a modifier");
+        }
+
+        for name in ["a", "A", "Return", "F5", "Tab"] {
+            assert!(!is_modifier(name), "{name} should not be a modifier");
+        }
+    }
+
+    #[test]
+    fn browser_modifier_state_maps_to_named_keys() {
+        assert!(modifier_keys(Modifiers::default()).is_empty());
+
+        assert_eq!(
+            modifier_keys(Modifiers { control: true, ..Modifiers::default() }),
+            vec![Key::Control]
+        );
+        assert_eq!(
+            modifier_keys(Modifiers { shift: true, control: true, alt: true, meta: true }),
+            vec![Key::Control, Key::Alt, Key::Shift, Key::Meta]
+        );
+    }
+
+    #[test]
+    fn printable_keys_have_a_mapping() {
+        assert!(to_enigo_key("a").is_some());
+        assert!(to_enigo_key("A").is_some());
+        assert!(to_enigo_key("Return").is_some());
+        assert!(to_enigo_key("F12").is_some());
+    }
 }

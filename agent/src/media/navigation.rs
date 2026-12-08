@@ -1,7 +1,28 @@
 use std::sync::Mutex;
 
-use crate::input::{InputEvent, InputHandle};
+use crate::input::{InputEvent, InputHandle, Modifiers};
 use crate::state::Geometry;
+
+/// Read the modifier state the browser attached to a navigation event.
+///
+/// `gstwebrtc-api` sends modifiers as a `+`-joined string (`control-mask`,
+/// `shift-mask`, `mod1-mask`, `meta-mask`, …); `gst_video` parses it into a
+/// `NavigationModifierType` and stores it under `state`. `mod1` is Alt on
+/// X11 and Option on macOS, and both `meta` and `super` mean Command/Super.
+fn modifiers(structure: &gst::StructureRef) -> Modifiers {
+    use gst_video::NavigationModifierType as Mask;
+
+    let Some(state) = structure.get::<Mask>("state") else {
+        return Modifiers::default();
+    };
+
+    Modifiers {
+        shift: state.contains(Mask::SHIFT_MASK),
+        control: state.contains(Mask::CONTROL_MASK),
+        alt: state.contains(Mask::MOD1_MASK),
+        meta: state.intersects(Mask::META_MASK | Mask::SUPER_MASK),
+    }
+}
 
 /// Translate a `GstNavigation` event pushed by `webrtcsink` into host input.
 ///
@@ -54,7 +75,11 @@ pub fn handle(
         }
         "key-press" | "key-release" => {
             if let Ok(keysym) = structure.get::<String>("key") {
-                input.send(InputEvent::Key { keysym, pressed: kind == "key-press" });
+                input.send(InputEvent::Key {
+                    keysym,
+                    pressed: kind == "key-press",
+                    modifiers: modifiers(structure),
+                });
             }
         }
         _ => {

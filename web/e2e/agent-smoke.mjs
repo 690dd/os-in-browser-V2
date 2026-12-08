@@ -9,7 +9,7 @@
 // reports the decoded resolution back to the agent and produces stats.
 
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +23,11 @@ const BASE = args.get("url") ?? "http://127.0.0.1:8080";
 // The Linux job boots Xvfb with a known root colour; other desktops have their
 // own wallpaper, so they check that the frame carries real content instead.
 const EXPECT_CENTRE = args.get("expect-centre") ?? null;
+// When set, the test types Ctrl+A followed by "xyz" and expects those bytes in
+// the file. The Linux job points this at a `cat` running in a full-screen
+// xterm, which proves modifier state survives the browser -> WebRTC -> agent
+// path instead of merely proving that a key arrived.
+const KEYS_FILE = args.get("keys-file") ?? null;
 const OUT = args.get("out") ?? "e2e-artifacts";
 const CDP_PORT = Number(process.env.CDP_PORT ?? 9222);
 const CHROME =
@@ -364,6 +369,77 @@ async function main() {
     expectedX: Math.round(click.x * (decoded.width / decoded.rect.width)),
     expectedY: Math.round(click.y * (decoded.height / decoded.rect.height)),
   });
+
+  if (KEYS_FILE) {
+    // The click above focuses the recording window. Ctrl+A must reach the host
+    // as byte 0x01, and the following plain keys must arrive unmodified.
+    const key = (type, params) => page.send("Input.dispatchKeyEvent", { type, ...params });
+    await page.evaluate(`document.querySelector("video.screen").focus()`);
+
+    await key("keyDown", {
+      key: "Control",
+      code: "ControlLeft",
+      windowsVirtualKeyCode: 17,
+      nativeVirtualKeyCode: 17,
+      modifiers: 2,
+    });
+    await key("keyDown", {
+      key: "a",
+      code: "KeyA",
+      windowsVirtualKeyCode: 65,
+      nativeVirtualKeyCode: 65,
+      modifiers: 2,
+    });
+    await key("keyUp", {
+      key: "a",
+      code: "KeyA",
+      windowsVirtualKeyCode: 65,
+      nativeVirtualKeyCode: 65,
+      modifiers: 2,
+    });
+    await key("keyUp", {
+      key: "Control",
+      code: "ControlLeft",
+      windowsVirtualKeyCode: 17,
+      nativeVirtualKeyCode: 17,
+      modifiers: 0,
+    });
+
+    for (const [letter, code, vk] of [
+      ["x", "KeyX", 88],
+      ["y", "KeyY", 89],
+      ["z", "KeyZ", 90],
+    ]) {
+      await key("keyDown", {
+        key: letter,
+        code,
+        windowsVirtualKeyCode: vk,
+        nativeVirtualKeyCode: vk,
+      });
+      await key("keyUp", {
+        key: letter,
+        code,
+        windowsVirtualKeyCode: vk,
+        nativeVirtualKeyCode: vk,
+      });
+    }
+
+    const typed = await waitFor(
+      () => {
+        const content = readFileSync(KEYS_FILE, "latin1");
+        return content.includes("\x01xyz") ? content : null;
+      },
+      8_000,
+      "keyboard modifier round trip",
+      100,
+    );
+    report("keyboard", typed.replace(/\x01/g, "^A"));
+    if (typed !== "\x01xyz") {
+      throw new Error(
+        `unexpected keyboard bytes: ${JSON.stringify(typed)}; expected Ctrl+A then xyz`,
+      );
+    }
+  }
 
   await page.screenshot("agent-live.png");
   await page.screenshot("agent-stats.png");

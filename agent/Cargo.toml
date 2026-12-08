@@ -17,6 +17,7 @@ axum = { version = "0.8", features = ["ws", "json"] }
 clap = { version = "4.6", features = ["derive", "env"] }
 futures-util = { version = "0.3", features = ["sink"] }
 gst = { package = "gstreamer", version = "0.25.4", features = ["v1_28"] }
+gst_video = { package = "gstreamer-video", version = "0.25.4", features = ["v1_28"] }
 gstrswebrtc = { package = "gst-plugin-webrtc", version = "0.15.4", default-features = false, features = [
   "rustls-ring",
 ] }

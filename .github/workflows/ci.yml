@@ -309,9 +309,12 @@ jobs:
           # `ximagesrc` captures window contents, not the root background
           # pixmap, so a bare Xvfb screen streams as black. Map a real client
           # window that covers the screen, exactly like the desktop session a
-          # runner needs in production.
+          # runner needs in production. It also records raw stdin so the e2e
+          # can prove Ctrl+A arrives as 0x01.
+          rm -f /tmp/osib-keys
           DISPLAY=:99 xterm -geometry 1440x900+0+0 \
-            -bg '#2b4a6f' -fg '#2b4a6f' -e sleep 3600 \
+            -bg '#2b4a6f' -fg '#2b4a6f' \
+            -e sh -c 'stty raw -echo 2>/dev/null; exec cat > /tmp/osib-keys' \
             > /tmp/xterm.log 2>&1 &
           sleep 2
 
@@ -347,7 +350,7 @@ jobs:
       - name: Run the browser end-to-end test
         env:
           DISPLAY: ":99"
-        run: node web/e2e/agent-smoke.mjs --url http://127.0.0.1:8080 --out e2e-artifacts --expect-centre 43,74,111
+        run: node web/e2e/agent-smoke.mjs --url http://127.0.0.1:8080 --out e2e-artifacts --expect-centre 43,74,111 --keys-file /tmp/osib-keys
 
       - name: Verify injected pointer position
         env:

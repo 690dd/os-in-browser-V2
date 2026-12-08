@@ -51,15 +51,40 @@ impl Backend {
                         .map_err(|error| anyhow::anyhow!("horizontal scroll failed: {error:?}"))?;
                 }
             }
-            InputEvent::Key { keysym, pressed } => {
+            InputEvent::Key { keysym, pressed, modifiers } => {
+                // Modifier state arrives with every event, so standalone
+                // modifier presses are not injected. A lost key-up can then
+                // never leave Control or Command stuck on the host.
+                if keysym::is_modifier(&keysym) {
+                    return Ok(());
+                }
+
                 let Some(key) = keysym::to_enigo_key(&keysym) else {
                     tracing::debug!(keysym, "unsupported keysym");
                     return Ok(());
                 };
-                let direction = if pressed { Direction::Press } else { Direction::Release };
-                self.enigo
-                    .key(key, direction)
-                    .map_err(|error| anyhow::anyhow!("key failed: {error:?}"))?;
+
+                let held = keysym::modifier_keys(modifiers);
+
+                if pressed {
+                    for modifier in &held {
+                        self.enigo
+                            .key(*modifier, Direction::Press)
+                            .map_err(|error| anyhow::anyhow!("modifier press failed: {error:?}"))?;
+                    }
+                    self.enigo
+                        .key(key, Direction::Press)
+                        .map_err(|error| anyhow::anyhow!("key press failed: {error:?}"))?;
+                } else {
+                    self.enigo
+                        .key(key, Direction::Release)
+                        .map_err(|error| anyhow::anyhow!("key release failed: {error:?}"))?;
+                    for modifier in held.iter().rev() {
+                        self.enigo.key(*modifier, Direction::Release).map_err(|error| {
+                            anyhow::anyhow!("modifier release failed: {error:?}")
+                        })?;
+                    }
+                }
             }
         }
 

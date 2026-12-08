@@ -6,6 +6,19 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 
+/// Modifier keys that were held when the browser produced an event.
+///
+/// The browser reports these on every keyboard event via `modifier_state`, so
+/// the agent does not have to rely on seeing the individual modifier key
+/// presses or on the host's modifier state surviving a lossy path.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Modifiers {
+    pub shift: bool,
+    pub control: bool,
+    pub alt: bool,
+    pub meta: bool,
+}
+
 /// A normalised input event, already expressed in host screen coordinates.
 ///
 /// Scroll deltas follow DOM wheel conventions: positive values scroll down
@@ -15,7 +28,7 @@ pub enum InputEvent {
     Move { x: f64, y: f64 },
     Button { button: u8, pressed: bool, x: f64, y: f64 },
     Scroll { delta_x: f64, delta_y: f64 },
-    Key { keysym: String, pressed: bool },
+    Key { keysym: String, pressed: bool, modifiers: Modifiers },
 }
 
 /// Cheap, cloneable handle to the dedicated input thread.
