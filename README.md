@@ -48,7 +48,7 @@ checked locally against a mock signalling peer.
 | Black letterboxing / correct aspect ratio | Implemented | `object-fit: contain` on a black stage |
 | Viewport reporting for accurate pointer mapping | Implemented | `POST /api/viewport` |
 | Keyboard shortcuts (`Ctrl`/`Cmd`) | Validated (Linux, Windows, macOS) | Browser modifier state is injected as named modifiers; standalone modifier keys are ignored |
-| Viewer-window display matching | Validated (Windows, macOS) | First viewer picks a host mode with the same aspect ratio that fits the window; one-shot per session, `--match-viewer=false` disables. macOS restarts its capture so the new size reaches the viewer |
+| Viewer-window display matching | Validated (Windows, macOS) | The client reports its window and waits before connecting, so the first offer already matches; one-shot per session, `--match-viewer=false` disables. macOS restarts its capture so the new size reaches the viewer |
 | Tailscale Serve deployment | Validated (Linux, Windows, macOS) | HTTPS rule, loopback-only agent, ephemeral CI node |
 | Audio capture | Implemented (opt-in) | `--audio`; Windows loopback, default input elsewhere |
 | Clipboard sync | Planned | M1 |

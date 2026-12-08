@@ -114,3 +114,10 @@ capture element, and a rebuilt agent reported 1600×900 for the capture, the
 screen and the decoded stream, with the displayed desktop filling the viewer
 without letterboxing. The restart costs one short renegotiation hiccup at
 connect time.
+
+A 0.2.2 verification run exposed a race instead: the client connected while the
+mode switch was in flight, and the consumer kept decoding 1024×768 while
+`/api/info` already reported a 1600×900 capture. Renegotiation after the first
+offer did not reach that browser. The client now reports its window and waits
+for `/api/window` to answer before it starts negotiating, and the agent answers
+only once the switch and the macOS capture restart are finished.

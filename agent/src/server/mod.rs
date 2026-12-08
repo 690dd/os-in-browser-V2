@@ -185,9 +185,12 @@ async fn set_window(
     #[cfg(target_os = "macos")]
     let pipeline = state.clone();
 
-    // Display reconfiguration can take a few hundred milliseconds, so keep it
-    // off the HTTP worker. Failure is logged by `DisplayController::apply`.
-    let _handle = tokio::task::spawn_blocking(move || {
+    // Display reconfiguration can take a few hundred milliseconds, so run it on
+    // the blocking pool, but answer only once it is done: the client reports its
+    // window before it starts negotiating, and replying early would race the
+    // first offer with the mode switch. Failure is logged by
+    // `DisplayController::apply`.
+    let _ = tokio::task::spawn_blocking(move || {
         let outcome = display.apply(desired);
 
         if outcome.switched() {
@@ -203,7 +206,8 @@ async fn set_window(
                 geometry.refresh_screen_size();
             }
         }
-    });
+    })
+    .await;
 
     StatusCode::NO_CONTENT
 }

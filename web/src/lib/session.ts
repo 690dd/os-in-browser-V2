@@ -1,6 +1,8 @@
 import GstWebRTCAPI from "gstwebrtc-api";
 import { createSignal } from "solid-js";
 
+import { reportWindow } from "./api";
+
 import {
   SessionState,
   type ConsumerSessionLike,
@@ -70,6 +72,7 @@ export function createSession(): Session {
   let api: GstWebRTCAPILike | null = null;
   let session: ConsumerSessionLike | null = null;
   let disposed = false;
+  let starting = false;
 
   function signalingUrl(): string {
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -180,11 +183,40 @@ export function createSession(): Session {
   }
 
   function start() {
-    if (api) {
+    if (api || starting) {
       return;
     }
 
     disposed = false;
+    starting = true;
+
+    // The agent matches the host display to this window before the first
+    // frame. Wait for that one-shot switch to settle: a mode change racing the
+    // first offer can leave the consumer at the old resolution for the whole
+    // session, because the browser has no reason to renegotiate later.
+    const reported = reportWindow(
+      window.innerWidth,
+      window.innerHeight,
+      window.devicePixelRatio,
+    ).catch(() => {
+      // Older agents do not implement /api/window; connect anyway.
+    });
+
+    void Promise.race([
+      reported,
+      new Promise<void>((resolve) => window.setTimeout(resolve, 3000)),
+    ]).finally(() => {
+      starting = false;
+      if (!disposed) {
+        openSignalling();
+      }
+    });
+  }
+
+  function openSignalling() {
+    if (api || disposed) {
+      return;
+    }
 
     const config: GstWebRTCConfigLike = {
       meta: { name: `osib-browser-${Date.now()}` },

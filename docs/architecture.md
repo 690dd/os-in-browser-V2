@@ -113,6 +113,13 @@ returns the current mode, the available modes and the outcome of the last
 attempt, which is how a single-mode runner reports the degradation instead of
 silently ignoring the request.
 
+The browser reports its window before it creates the consumer session and waits
+for `/api/window` to answer (up to 3 s). The agent answers only after the mode
+change — including the macOS capture restart — has finished, so the first
+offer already carries the matched size. Answering early let the switch race the
+first negotiation, and the consumer could keep the old resolution for the whole
+session because the browser has no reason to renegotiate later.
+
 The client uses `object-fit: contain` on a black stage. Letterboxing is black,
 so an aspect-ratio mismatch does not produce white bars, and the video is never
 stretched.
