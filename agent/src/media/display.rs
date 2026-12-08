@@ -412,9 +412,34 @@ mod platform {
 #[cfg(target_os = "macos")]
 mod platform {
     use anyhow::{Result, anyhow};
-    use core_graphics::display::{CGConfigureOption, CGDisplay, CGDisplayMode};
+    use core_foundation::array::CFArray;
+    use core_foundation::base::TCFType;
+    use core_graphics::display::{
+        CGConfigureDisplayWithDisplayMode, CGConfigureOption, CGDisplay,
+        CGDisplayCopyAllDisplayModes, CGDisplayModeGetPixelHeight, CGDisplayModeGetPixelWidth,
+    };
 
     use super::{DisplayInfo, DisplayMode};
+
+    // `CGDisplayMode::all_display_modes` in core-graphics 0.25 wraps every mode
+    // with a +0 reference but releases it on drop. The modes are owned by the
+    // returned array, so as soon as the array is freed the wrapped values
+    // dangle and the first `pixel_width()` call reads freed memory. Enumerate
+    // the array ourselves instead, and only read dimensions while it is alive.
+    fn copy_modes(
+        display: &CGDisplay,
+    ) -> Option<CFArray<*const core_graphics::sys::CGDisplayMode>> {
+        let array_ref = unsafe { CGDisplayCopyAllDisplayModes(display.id, std::ptr::null()) };
+
+        (!array_ref.is_null()).then(|| unsafe { CFArray::wrap_under_create_rule(array_ref) })
+    }
+
+    fn mode_size(mode: *mut core_graphics::sys::CGDisplayMode) -> Option<DisplayMode> {
+        let width = u32::try_from(unsafe { CGDisplayModeGetPixelWidth(mode) }).ok()?;
+        let height = u32::try_from(unsafe { CGDisplayModeGetPixelHeight(mode) }).ok()?;
+
+        (width > 0 && height > 0).then(|| DisplayMode::new(width, height))
+    }
 
     pub fn info() -> DisplayInfo {
         let display = CGDisplay::main();
@@ -431,15 +456,19 @@ mod platform {
 
     pub fn set_mode(mode: DisplayMode) -> Result<()> {
         let display = CGDisplay::main();
-        let modes = CGDisplayMode::all_display_modes(display.id, std::ptr::null())
+        let modes = copy_modes(&display)
             .ok_or_else(|| anyhow!("CoreGraphics returned no display modes"))?;
 
+        // Keep `modes` alive until the configuration completes: its array owns
+        // the mode reference passed to CoreGraphics.
         let selected = modes
-            .iter()
+            .get_all_values()
+            .into_iter()
             .find(|candidate| {
-                u32::try_from(candidate.pixel_width()).ok() == Some(mode.width)
-                    && u32::try_from(candidate.pixel_height()).ok() == Some(mode.height)
+                let candidate = *candidate as *mut core_graphics::sys::CGDisplayMode;
+                mode_size(candidate) == Some(mode)
             })
+            .map(|candidate| candidate as *mut core_graphics::sys::CGDisplayMode)
             .ok_or_else(|| {
                 anyhow!(
                     "display mode {}x{} disappeared before it could be applied",
@@ -454,9 +483,13 @@ mod platform {
             .begin_configuration()
             .map_err(|error| anyhow!("CGBeginDisplayConfiguration failed: {error}"))?;
 
-        if let Err(error) = display.configure_display_with_display_mode(&configuration, selected) {
+        let result = unsafe {
+            CGConfigureDisplayWithDisplayMode(configuration, display.id, selected, std::ptr::null())
+        };
+
+        if result != 0 {
             let _ = display.cancel_configuration(&configuration);
-            return Err(anyhow!("CGConfigureDisplayWithDisplayMode failed: {error}"));
+            return Err(anyhow!("CGConfigureDisplayWithDisplayMode failed: {result}"));
         }
 
         display
@@ -473,24 +506,18 @@ mod platform {
     }
 
     fn modes(display: &CGDisplay) -> Vec<DisplayMode> {
-        let Some(modes) = CGDisplayMode::all_display_modes(display.id, std::ptr::null()) else {
+        let Some(modes) = copy_modes(display) else {
             return Vec::new();
         };
 
         let mut unique = Vec::new();
-        for mode in modes {
-            let (Ok(width), Ok(height)) =
-                (u32::try_from(mode.pixel_width()), u32::try_from(mode.pixel_height()))
-            else {
+        for mode in modes.get_all_values() {
+            let Some(size) = mode_size(mode as *mut core_graphics::sys::CGDisplayMode) else {
                 continue;
             };
-            if width == 0 || height == 0 {
-                continue;
-            }
 
-            let mode = DisplayMode::new(width, height);
-            if !unique.contains(&mode) {
-                unique.push(mode);
+            if !unique.contains(&size) {
+                unique.push(size);
             }
         }
 

@@ -29,6 +29,11 @@ const EXPECT_CENTRE = args.get("expect-centre") ?? null;
 // path instead of merely proving that a key arrived.
 const KEYS_FILE = args.get("keys-file") ?? null;
 const OUT = args.get("out") ?? "e2e-artifacts";
+// Window size in CSS pixels. The agent matches the host display to the first
+// viewer, so on platforms with several modes this decides the capture size.
+const [VIEWPORT_WIDTH, VIEWPORT_HEIGHT] = (args.get("viewport") ?? "1600x1000")
+  .split("x")
+  .map(Number);
 const CDP_PORT = Number(process.env.CDP_PORT ?? 9222);
 const CHROME =
   process.env.CHROME_PATH ??
@@ -233,8 +238,8 @@ async function main() {
   await page.send("Page.bringToFront");
   await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
   await page.send("Emulation.setDeviceMetricsOverride", {
-    width: 1600,
-    height: 1000,
+    width: VIEWPORT_WIDTH,
+    height: VIEWPORT_HEIGHT,
     deviceScaleFactor: 1,
     mobile: false,
   });
@@ -330,6 +335,21 @@ async function main() {
     10_000,
     "viewport report",
   );
+
+  // Report the display decision taken for this first viewer. Platforms with a
+  // single display mode log "no ... mode fits" instead of switching.
+  await sleep(1500);
+  try {
+    const display = await (await fetch(`${BASE}/api/display`)).json();
+    report("display", {
+      supported: display.supported,
+      current: display.current,
+      desired: display.desired,
+      last_change: display.last_change,
+    });
+  } catch {
+    // /api/display is optional; older agents do not expose it.
+  }
 
   // Open the stats panel and confirm live WebRTC statistics are populated.
   await page.evaluate(`document.querySelector('[title="Connection statistics"]').click()`);
