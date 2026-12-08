@@ -72,8 +72,9 @@ Recording permission for `/bin/bash`. `diagnose-windows.yml` and
 `stream-macos.yml` and `stream.yml` are the deployable versions.
 
 
-See [`docs/architecture.md`](docs/architecture.md) for the design and
-[`docs/roadmap.md`](docs/roadmap.md) for milestone details.
+See [`docs/architecture.md`](docs/architecture.md) for the design,
+[`docs/roadmap.md`](docs/roadmap.md) for milestone details and
+[`docs/perf.md`](docs/perf.md) for measured boot, frame-rate and latency numbers.
 
 ### Verification
 
@@ -377,7 +378,7 @@ layout-aware mapping is planned.
 agent/          Rust host agent (GStreamer, axum, input)
 web/            SolidJS browser client
 deploy/         systemd unit and Tailscale notes
-docs/           architecture, build, deployment, roadmap
+docs/           architecture, build, deployment, performance, roadmap
 scripts/        helper scripts for CI and local builds
 .github/        CI and release workflows
 ```
