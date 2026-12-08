@@ -72,6 +72,7 @@ impl Backend {
                 }
             }
             InputEvent::Refresh => {}
+            InputEvent::CtrlAsCmd(_) => {}
             InputEvent::Key { keysym, pressed, modifiers } => {
                 // Modifier state arrives with every event, so standalone
                 // modifier presses are not injected. A lost key-up can then
@@ -110,6 +111,17 @@ impl Backend {
         }
 
         Ok(())
+    }
+
+    /// Release every modifier the backend may be holding.
+    ///
+    /// Used when the Control-as-Command preference changes: the press may have
+    /// been delivered with one mapping and the release would otherwise use the
+    /// other, leaving the first modifier stuck down.
+    pub fn release_modifiers(&mut self) {
+        for key in [enigo::Key::Control, enigo::Key::Alt, enigo::Key::Shift, enigo::Key::Meta] {
+            let _ = self.enigo.key(key, Direction::Release);
+        }
     }
 }
 

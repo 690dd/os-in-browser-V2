@@ -1,6 +1,7 @@
 mod enigo_backend;
 mod keysym;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
@@ -44,6 +45,12 @@ pub enum InputEvent {
         pressed: bool,
         modifiers: Modifiers,
     },
+    /// Deliver the client's Control modifier as the host's Command modifier.
+    ///
+    /// Sent through the same channel as the key events so a preference change
+    /// is applied in order relative to them, and so the input thread can
+    /// release any modifier it is currently holding before switching.
+    CtrlAsCmd(bool),
     /// Rebuild the platform backend so it re-reads the display geometry.
     ///
     /// The viewer-driven mode switch changes the screen size; a backend that
@@ -59,6 +66,7 @@ pub enum InputEvent {
 #[derive(Clone)]
 pub struct InputHandle {
     tx: Arc<Mutex<Sender<InputEvent>>>,
+    ctrl_as_cmd: Arc<AtomicBool>,
 }
 
 impl InputHandle {
@@ -76,6 +84,21 @@ impl InputHandle {
     /// Ask the input thread to rebuild its backend after a display change.
     pub fn refresh(&self) {
         self.send(InputEvent::Refresh);
+    }
+
+    /// Whether Control chords are currently delivered as Command chords.
+    pub fn ctrl_as_cmd(&self) -> bool {
+        self.ctrl_as_cmd.load(Ordering::Relaxed)
+    }
+
+    /// Change how Control chords are delivered.
+    ///
+    /// The preference is stored before it is queued so `/api/info` reflects it
+    /// immediately; the queued event makes the input thread apply it in order
+    /// relative to the key events already in flight.
+    pub fn set_ctrl_as_cmd(&self, enabled: bool) {
+        self.ctrl_as_cmd.store(enabled, Ordering::Relaxed);
+        self.send(InputEvent::CtrlAsCmd(enabled));
     }
 }
 
@@ -101,14 +124,51 @@ pub fn spawn() -> Result<InputHandle> {
         .context("failed to spawn the input thread")?;
 
     match ready_rx.recv() {
-        Ok(Ok(())) => Ok(InputHandle { tx: Arc::new(Mutex::new(tx)) }),
+        Ok(Ok(())) => Ok(InputHandle {
+            tx: Arc::new(Mutex::new(tx)),
+            ctrl_as_cmd: Arc::new(AtomicBool::new(default_ctrl_as_cmd())),
+        }),
         Ok(Err(error)) => Err(error),
         Err(_) => anyhow::bail!("input thread exited during startup"),
     }
 }
 
+/// macOS applies copy, paste and menu shortcuts to Command, so a viewer on
+/// Linux or Windows otherwise gets no clipboard shortcuts at all. The default
+/// matches the host; the viewer can override it at runtime through
+/// `/api/keyboard`.
+fn default_ctrl_as_cmd() -> bool {
+    cfg!(target_os = "macos")
+}
+
+/// Deliver Control chords as Command chords when the viewer asked for it.
+///
+/// Meta is left untouched, so a viewer that can send Super/Command directly
+/// still works. Alt and Shift are unchanged; macOS keeps Option and Shift in
+/// their usual roles.
+pub fn remap_ctrl_to_meta(mut modifiers: Modifiers, enabled: bool) -> Modifiers {
+    if enabled && modifiers.control {
+        modifiers.control = false;
+        modifiers.meta = true;
+    }
+
+    modifiers
+}
+
 fn run(mut backend: enigo_backend::Backend, rx: Receiver<InputEvent>) {
-    while let Ok(event) = rx.recv() {
+    let mut ctrl_as_cmd = default_ctrl_as_cmd();
+
+    while let Ok(mut event) = rx.recv() {
+        if let InputEvent::CtrlAsCmd(enabled) = &event {
+            ctrl_as_cmd = *enabled;
+            // A toggle can land between the press and the release of a chord.
+            // Release everything the backend may still hold so the modifier
+            // that was mapped one way cannot stay stuck after the switch.
+            backend.release_modifiers();
+            tracing::info!(enabled = *enabled, "Control-as-Command preference applied");
+            continue;
+        }
+
         if matches!(event, InputEvent::Refresh) {
             match enigo_backend::Backend::new() {
                 Ok(replacement) => {
@@ -120,6 +180,10 @@ fn run(mut backend: enigo_backend::Backend, rx: Receiver<InputEvent>) {
                 }
             }
             continue;
+        }
+
+        if let InputEvent::Key { modifiers, .. } = &mut event {
+            *modifiers = remap_ctrl_to_meta(*modifiers, ctrl_as_cmd);
         }
 
         if let Err(error) = backend.apply(event) {
@@ -163,4 +227,33 @@ pub fn screen_size() -> Option<(u32, u32)> {
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 pub fn screen_size() -> Option<(u32, u32)> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn control_is_delivered_as_meta_when_enabled() {
+        let control = Modifiers { control: true, ..Modifiers::default() };
+
+        assert_eq!(
+            remap_ctrl_to_meta(control, true),
+            Modifiers { meta: true, ..Modifiers::default() }
+        );
+        assert_eq!(remap_ctrl_to_meta(control, false), control);
+    }
+
+    #[test]
+    fn other_modifiers_survive_the_remap() {
+        let all = Modifiers { shift: true, control: true, alt: true, meta: true };
+
+        assert_eq!(
+            remap_ctrl_to_meta(all, true),
+            Modifiers { shift: true, control: false, alt: true, meta: true }
+        );
+
+        let meta_only = Modifiers { meta: true, ..Modifiers::default() };
+        assert_eq!(remap_ctrl_to_meta(meta_only, true), meta_only);
+    }
 }

@@ -7,6 +7,11 @@ export interface VideoInfo {
   screen_height: number;
 }
 
+export interface KeyboardInfo {
+  ctrl_as_cmd: boolean;
+  ctrl_as_cmd_supported: boolean;
+}
+
 export interface HostInfo {
   name: string;
   hostname: string;
@@ -17,6 +22,7 @@ export interface HostInfo {
   instance_id: string;
   uptime_seconds: number;
   input_enabled: boolean;
+  keyboard?: KeyboardInfo;
   video: VideoInfo;
 }
 
@@ -77,5 +83,30 @@ export async function reportWindow(
   }
   if (!response.ok) {
     throw new Error(`window report failed with ${response.status}`);
+  }
+}
+
+/**
+ * Ask the agent to deliver the client's Control chords as the host's Command.
+ *
+ * Only macOS hosts support the remap; older agents and platforms without it
+ * answer with a status the caller can ignore.
+ */
+export async function setKeyboardPreference(ctrlAsCmd: boolean): Promise<void> {
+  const response = await fetch("/api/keyboard", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ctrl_as_cmd: ctrlAsCmd }),
+  });
+
+  if (
+    response.status === 404 ||
+    response.status === 409 ||
+    response.status === 501
+  ) {
+    return;
+  }
+  if (!response.ok) {
+    throw new Error(`keyboard preference failed with ${response.status}`);
   }
 }

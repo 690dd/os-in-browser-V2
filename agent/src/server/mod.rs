@@ -29,6 +29,7 @@ pub async fn run(config: Config, state: AppState) -> anyhow::Result<()> {
         .route("/api/viewport", post(set_viewport))
         .route("/api/window", post(set_window))
         .route("/api/display", get(display))
+        .route("/api/keyboard", post(set_keyboard))
         .route("/api/clipboard", get(clipboard_get).post(clipboard_set))
         .route("/webrtc", get(websocket))
         .fallback_service(static_files)
@@ -58,7 +59,16 @@ struct InfoResponse {
     instance_id: String,
     uptime_seconds: u64,
     input_enabled: bool,
+    keyboard: KeyboardInfo,
     video: VideoInfo,
+}
+
+#[derive(Serialize)]
+struct KeyboardInfo {
+    /// Whether Control chords are delivered as Command.
+    ctrl_as_cmd: bool,
+    /// Whether the host can apply the remap at all (macOS with input enabled).
+    ctrl_as_cmd_supported: bool,
 }
 
 #[derive(Serialize)]
@@ -92,6 +102,11 @@ async fn info(State(state): State<AppState>) -> Json<InfoResponse> {
             screen_height: 0,
         });
 
+    let keyboard = KeyboardInfo {
+        ctrl_as_cmd: state.input.as_ref().map(|input| input.ctrl_as_cmd()).unwrap_or(false),
+        ctrl_as_cmd_supported: cfg!(target_os = "macos") && state.input.is_some(),
+    };
+
     Json(InfoResponse {
         name: "OS in Browser",
         hostname: hostname(),
@@ -102,6 +117,7 @@ async fn info(State(state): State<AppState>) -> Json<InfoResponse> {
         instance_id: state.instance_id.clone(),
         uptime_seconds: state.started.elapsed().as_secs(),
         input_enabled: state.input_enabled,
+        keyboard,
         video,
     })
 }
@@ -121,6 +137,37 @@ async fn set_viewport(
     }
 
     StatusCode::NO_CONTENT
+}
+
+#[derive(Deserialize)]
+struct KeyboardRequest {
+    ctrl_as_cmd: bool,
+}
+
+/// Change how the client's Control chords are delivered on the host.
+///
+/// Only macOS needs the remap (it applies clipboard and menu shortcuts to
+/// Command), so the endpoint is a no-op elsewhere. The preference lives in the
+/// agent rather than in the client because the navigation stream carries the
+/// raw browser modifier state.
+async fn set_keyboard(
+    State(state): State<AppState>,
+    Json(request): Json<KeyboardRequest>,
+) -> Response {
+    if !cfg!(target_os = "macos") {
+        return (
+            StatusCode::NOT_IMPLEMENTED,
+            "Control-as-Command is only meaningful on macOS hosts",
+        )
+            .into_response();
+    }
+
+    let Some(input) = state.input.as_ref() else {
+        return (StatusCode::CONFLICT, "input injection is disabled").into_response();
+    };
+
+    input.set_ctrl_as_cmd(request.ctrl_as_cmd);
+    StatusCode::NO_CONTENT.into_response()
 }
 
 #[derive(Deserialize)]

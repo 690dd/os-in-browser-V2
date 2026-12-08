@@ -24,6 +24,7 @@ connection and then exchange media peer-to-peer.
 │    ├── /                static web client                    │
 │    ├── /api/info        host metadata                        │
 │    ├── /api/viewport    decoded resolution reporting         │
+│    ├── /api/keyboard    Ctrl-as-Command preference           │
 │    └── /webrtc          WebSocket proxy ──► 127.0.0.1:8443   │
 │                                                              │
 └──────────────────────────────────────────────────────────────┘
@@ -137,6 +138,16 @@ matching named modifier before injecting it. That is what makes `Ctrl`/`Cmd`
 shortcuts work on macOS, where `CGEvent` flags must come from named modifier
 events, and it keeps a lost key-up from leaving a modifier held down.
 
+macOS binds clipboard and menu shortcuts to Command, while a Linux or Windows
+viewer only sends Control. When the remap is enabled the input thread rewrites
+each event's Control flag to Meta before injection, so the viewer's `Ctrl+C`
+arrives as `Cmd+C`. The default is on for macOS hosts, and the viewer can
+change it through `POST /api/keyboard`; the value travels through the same
+channel as the key events and releases any held modifier when it changes, so a
+toggle cannot leave a chord stuck. Turning it off restores real Control for
+`SIGINT` and readline bindings. Meta is never rewritten to Control, so an
+Apple viewer can always send Command directly.
+
 Input is injected with `enigo` in M0. The `InputEvent` enum and the input
 thread boundary are deliberately independent of `enigo`, so native backends can
 replace it without touching the GStreamer or server code.
@@ -188,6 +199,7 @@ a known limitation of the M0 backend.
 | `/healthz` | GET | Liveness probe |
 | `/api/info` | GET | Host metadata and geometry |
 | `/api/viewport` | POST | Decoded video resolution |
+| `/api/keyboard` | POST | Deliver Control chords as Command (macOS) |
 | `/api/clipboard` | GET/POST | Reserved for M1 |
 | `/webrtc` | WebSocket | Proxy to the embedded signalling server |
 

@@ -9,8 +9,11 @@ interface ToolbarProps {
   info: HostInfo | null;
   muted: boolean;
   statsOpen: boolean;
+  ctrlAsCmd: boolean;
+  ctrlAsCmdSupported: boolean;
   onToggleMute: () => void;
   onToggleStats: () => void;
+  onToggleCtrlAsCmd: () => void;
   onReconnect: () => void;
   onFullscreen: () => void;
 }
@@ -79,6 +82,22 @@ export function Toolbar(props: ToolbarProps) {
           <StatsIcon />
         </button>
 
+        <Show when={props.ctrlAsCmdSupported}>
+          <button
+            type="button"
+            class={`icon-button ${props.ctrlAsCmd ? "is-active" : ""}`}
+            title={
+              props.ctrlAsCmd
+                ? "Control sends Command (⌘). Click to send Control instead."
+                : "Control sends Control. Click to send Command (⌘) instead."
+            }
+            aria-pressed={props.ctrlAsCmd ? "true" : "false"}
+            onClick={props.onToggleCtrlAsCmd}
+          >
+            <CommandIcon />
+          </button>
+        </Show>
+
         <button type="button" class="icon-button" title="Fullscreen" onClick={props.onFullscreen}>
           <FullscreenIcon />
         </button>
@@ -122,6 +141,14 @@ function StatsIcon() {
       <path d="M4 19V5" />
       <path d="M4 19h16" />
       <path d="m7 15 4-5 3 3 5-7" />
+    </svg>
+  );
+}
+
+function CommandIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3" />
     </svg>
   );
 }

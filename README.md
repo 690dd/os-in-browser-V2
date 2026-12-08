@@ -47,7 +47,7 @@ checked locally against a mock signalling peer.
 | Browser client (SolidJS 2 + `gstwebrtc-api`) | Implemented | Auto-connect, reconnect, stats, fullscreen |
 | Black letterboxing / correct aspect ratio | Implemented | `object-fit: contain` on a black stage |
 | Viewport reporting for accurate pointer mapping | Validated | `POST /api/viewport`; refreshed from `requestVideoFrameCallback` so congestion downscales cannot leave a stale coordinate space |
-| Keyboard shortcuts (`Ctrl`/`Cmd`) | Validated (Linux, Windows, macOS) | Browser modifier state is injected as named modifiers; standalone modifier keys are ignored |
+| Keyboard shortcuts (`Ctrl`/`Cmd`) | Validated (Linux, Windows, macOS) | Browser modifier state is injected as named modifiers; standalone modifier keys are ignored. On macOS hosts a Linux/Windows viewer's `Ctrl` is delivered as `Command` by default, so host clipboard and menu shortcuts work; the toolbar `⌘` button toggles it |
 | Viewer-window display matching | Validated (Windows, macOS) | The client reports its window and waits before connecting, so the first offer already matches; one-shot per session, `--match-viewer=false` disables. macOS restarts its capture so the new size reaches the viewer |
 | Tailscale Serve deployment | Validated (Linux, Windows, macOS) | HTTPS rule, loopback-only agent, ephemeral CI node |
 | Audio capture | Implemented (opt-in) | `--audio`; Windows loopback, default input elsewhere |
@@ -387,6 +387,21 @@ macOS `Cmd` equivalents arrive at the host: macOS only applies `CGEvent` flags
 that come from named modifier events, and a lost key-up can no longer leave a
 modifier stuck down.
 
+macOS applies clipboard and menu shortcuts to **Command**, not Control. A
+viewer on Linux or Windows therefore cannot produce `Cmd+C`/`Cmd+V`/`Cmd+X`/
+`Cmd+A` with its own keyboard, so the agent delivers the viewer's `Control`
+chord as `Command` when the host is macOS. This is on by default for every
+non-Apple viewer and can be switched at runtime with the `⌘` button in the
+toolbar; the choice is stored in the browser. An Apple viewer keeps plain
+Control by default and can turn the remap on if it wants a Windows-like
+keyboard. `GET /api/info` exposes the current state under `keyboard`, and
+`POST /api/keyboard` sets it.
+
+Turn the remap off when you need a real Control chord on the macOS host:
+`Ctrl+C` in Terminal is `SIGINT`, and readline bindings such as `Ctrl+A`
+(beginning of line) and `Ctrl+K` (kill line) only exist as Control. With the
+remap on, `Ctrl+C` reaches GUI applications as Copy.
+
 Verified with the real agent and a browser over the tailnet:
 
 | Runner | Check | Result |
@@ -395,9 +410,13 @@ Verified with the real agent and a browser over the tailnet:
 | Windows (Notepad) | `Ctrl+A`, `Ctrl+Z`, `Ctrl+C` + `Ctrl+V` | Replace, undo and clipboard round trip all work |
 | macOS (Terminal) | `Ctrl+A` via `od -tx1`, plus `Cmd` shortcuts | `0x01` arrives; `Cmd` combinations work |
 
-The browser reserves some combinations for itself (`Ctrl+W`, `Ctrl+T`,
-`Ctrl+N`, and `Cmd+W/T/N` on macOS). The page never sees those events, so they
-cannot be forwarded to the host.
+Some combinations never reach the page because the browser handles them
+itself (`Ctrl`/`Cmd` + `W`, `T`, `N`, and similar window or tab commands). They
+cannot be forwarded to the host. `gstwebrtc-api` calls `preventDefault` on the
+key events it does receive, which suppresses some browser commands and lets
+them reach the host, but this varies by browser and combination. If a shortcut
+opens a viewer-side dialog instead of reaching the host, use the host
+application's menu.
 
 ## Repository layout
 
