@@ -307,9 +307,12 @@ async function main() {
   if (decoded.width <= 0 || decoded.height <= 0) {
     throw new Error("decoded video has no dimensions");
   }
-  const captureRatio = info.video.capture_width / info.video.capture_height;
+  // Re-read the geometry: a viewer-driven display-mode switch or congestion
+  // downscale can change the capture size after the first /api/info call.
+  const geometry = await (await fetch(`${BASE}/api/info`)).json();
+  const captureRatio = geometry.video.capture_width / geometry.video.capture_height;
   const decodedRatio = decoded.width / decoded.height;
-  if (info.video.capture_width > 0 && Math.abs(captureRatio - decodedRatio) > 0.01) {
+  if (geometry.video.capture_width > 0 && Math.abs(captureRatio - decodedRatio) > 0.01) {
     throw new Error(
       `decoded aspect ${decodedRatio.toFixed(3)} does not match capture ${captureRatio.toFixed(3)}`,
     );
