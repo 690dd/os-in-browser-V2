@@ -121,3 +121,9 @@ mode switch was in flight, and the consumer kept decoding 1024×768 while
 offer did not reach that browser. The client now reports its window and waits
 for `/api/window` to answer before it starts negotiating, and the agent answers
 only once the switch and the macOS capture restart are finished.
+
+Verified on 0.2.3 with the packaged release: the Windows and macOS e2e runs both
+report `decoded 1600×900` and `last_change: switched to 1600x900`, and the macOS
+log shows the capture restart 580 ms after the mode change. In Brave, typing,
+`Ctrl+A`, `Ctrl+Z`, `Ctrl+C`/`Ctrl+V` and `Cmd+K` all work at 1600×900 on the
+same builds.
