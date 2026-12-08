@@ -201,19 +201,25 @@ fn relax_h264_level(webrtcsink: &gst::Element) {
     });
 }
 
-/// Pin x264 to constrained baseline.
+/// Make x264 emit constrained baseline.
 ///
 /// `webrtcsink`'s initial discovery fixes the H.264 parser caps to
-/// `profile=constrained-baseline` but leaves x264's `profile` property at its
-/// default (`high`), so the discovery pipeline fails to negotiate and the sink
-/// reports "no codec present". x264 runs with `tune=zerolatency`, so it emits no
+/// `profile=constrained-baseline`, but `x264enc` has no `profile` property: it
+/// derives the profile from the enabled features, and its default CABAC makes
+/// it emit High. Disabling CABAC yields constrained baseline, which is what
+/// the sink negotiates. x264 runs with `tune=zerolatency`, so it emits no
 /// B-frames and loses nothing from baseline here.
 fn pin_x264_baseline(webrtcsink: &gst::Element) {
     webrtcsink.connect("encoder-setup", false, |values| {
         if let Some(encoder) = values.get(2).and_then(|value| value.get::<gst::Element>().ok())
             && encoder.factory().is_some_and(|factory| factory.name().as_str() == "x264enc")
         {
-            encoder.set_property_from_str("profile", "constrained-baseline");
+            if encoder.find_property("cabac").is_some() {
+                encoder.set_property("cabac", false);
+            }
+            if encoder.find_property("dct8x8").is_some() {
+                encoder.set_property("dct8x8", false);
+            }
         }
 
         // The signal returns gboolean; returning None here panics the caller.
