@@ -43,10 +43,10 @@ checked locally against a mock signalling peer.
 | Linux capture (`ximagesrc`) | Validated | Whole X screen; X11 only (XWayland works) |
 | Windows capture (`d3d11screencapturesrc`, `gdiscreencapsrc` fallback) | Validated | Hosted `windows-latest` session 2; the host mode is reported at runtime (1440×900 on the Dec 2026 image); monitor index supported |
 | macOS capture (`avfvideosrc` screen capture) | Validated | Hosted `macos-latest` GUI session defaults to 1024×768 and exposes 4:3/16:9 modes (no 16:10); cursor capture enabled |
-| Input injection (mouse, wheel, keyboard) | Validated (Linux, Windows, macOS) | `enigo` backend; drag + typing verified over the tailnet on all three; US layout assumed on Windows/macOS |
+| Input injection (mouse, wheel, keyboard) | Validated (Linux, Windows, macOS) | `enigo` backend; macOS posts buttons at the mapped point so a display-mode change cannot displace clicks; drag + typing verified over the tailnet on all three; US layout assumed on Windows/macOS |
 | Browser client (SolidJS 2 + `gstwebrtc-api`) | Implemented | Auto-connect, reconnect, stats, fullscreen |
 | Black letterboxing / correct aspect ratio | Implemented | `object-fit: contain` on a black stage |
-| Viewport reporting for accurate pointer mapping | Implemented | `POST /api/viewport` |
+| Viewport reporting for accurate pointer mapping | Validated | `POST /api/viewport`; refreshed from `requestVideoFrameCallback` so congestion downscales cannot leave a stale coordinate space |
 | Keyboard shortcuts (`Ctrl`/`Cmd`) | Validated (Linux, Windows, macOS) | Browser modifier state is injected as named modifiers; standalone modifier keys are ignored |
 | Viewer-window display matching | Validated (Windows, macOS) | The client reports its window and waits before connecting, so the first offer already matches; one-shot per session, `--match-viewer=false` disables. macOS restarts its capture so the new size reaches the viewer |
 | Tailscale Serve deployment | Validated (Linux, Windows, macOS) | HTTPS rule, loopback-only agent, ephemeral CI node |

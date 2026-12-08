@@ -127,3 +127,26 @@ report `decoded 1600×900` and `last_change: switched to 1600x900`, and the macO
 log shows the capture restart 580 ms after the mode change. In Brave, typing,
 `Ctrl+A`, `Ctrl+Z`, `Ctrl+C`/`Ctrl+V` and `Cmd+K` all work at 1600×900 on the
 same builds.
+
+A 0.2.3 verification run exposed a macOS input regression that invalidated
+clicks at the same sizes the display-matching test used. Pointer moves were
+correct, but the button press landed roughly 350 px below the pointer and a
+drag selected to the bottom of the Terminal. The cause was the `enigo` 0.6
+macOS button path: it derives the event location from `NSEvent::mouseLocation`
+(points) and subtracts `CGDisplayPixelsHigh` (pixels). Before a display-mode
+change the two scales happened to agree; afterwards they did not, so the press
+and release were posted at a different Y than the cursor the agent had just
+moved. The macOS backend now posts `CGEvent` buttons itself at the coordinates
+it already mapped, keeps a click counter for double and triple clicks, and
+rebuilds the backend after a successful mode switch. The browser also reports
+the decoded size from `requestVideoFrameCallback`, not only `resize`, so a
+congestion-control downscale cannot leave the agent scaling pointers for the
+previous resolution.
+
+Verified on 0.2.4 source builds: the e2e runs on macOS and Windows assert that
+the host cursor is within 4 px of the mapped click point, after a move to the
+same point. In Brave at a 1325×698 viewer (1600×900 stream, pillarboxed),
+clicking the macOS Terminal prompt and typing produced the command at the aimed
+line, and a 320 px drag selected only the target line instead of running to the
+bottom of the screen. On Windows the Tailscale window's Close button responded
+and typing landed in Notepad (`Ln 1, Col 9`).

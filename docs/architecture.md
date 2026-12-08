@@ -141,12 +141,24 @@ Input is injected with `enigo` in M0. The `InputEvent` enum and the input
 thread boundary are deliberately independent of `enigo`, so native backends can
 replace it without touching the GStreamer or server code.
 
+Mouse buttons are posted at the already-mapped screen point instead of asking
+the platform where the pointer is. `enigo` 0.6 on macOS derives the button
+location from `NSEvent::mouseLocation` (points) and subtracts
+`CGDisplayPixelsHigh` (pixels). The two agree before a display-mode change and
+did not afterwards: every press landed well below the pointer, so a click
+missed and a drag selected down to the bottom of the screen. The macOS backend
+now posts `CGEvent` buttons itself, with a small counter for double and triple
+clicks. A successful mode switch also rebuilds the input backend, so no cached
+display geometry survives the change.
+
 ### Coordinate mapping
 
 Navigation coordinates are expressed in **video-frame pixels**. That is not
 necessarily the capture resolution: `webrtcsink` may downscale under congestion
 control. The browser reports the decoded resolution to `POST /api/viewport`
-whenever the video metadata changes. The agent maps
+whenever the video metadata changes; it watches `requestVideoFrameCallback` in
+addition to the `resize` event, so a mid-session downscale or recovery cannot
+leave a stale coordinate space behind. The agent maps
 
 ```
 screen_x = pointer_x / reported_width  * screen_width
