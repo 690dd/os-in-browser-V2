@@ -284,6 +284,21 @@ async function main() {
   );
   report("stream", live);
 
+  // A first-viewer display switch reconfigures the capture source mid-stream.
+  // Wait for the agent to record its decision before sampling the frame, so an
+  // in-progress switch is not mistaken for a capture/decode mismatch.
+  await waitFor(
+    async () => {
+      try {
+        const display = await (await fetch(`${BASE}/api/display`)).json();
+        return display.last_change ? display : null;
+      } catch {
+        return { last_change: null };
+      }
+    },
+    10_000,
+    "display decision",
+  ).catch(() => {});
   await sleep(1500);
   const decoded = await page.evaluate(`(() => {
     const v = document.querySelector("video.screen");
