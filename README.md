@@ -48,7 +48,7 @@ checked locally against a mock signalling peer.
 | Black letterboxing / correct aspect ratio | Implemented | `object-fit: contain` on a black stage |
 | Viewport reporting for accurate pointer mapping | Implemented | `POST /api/viewport` |
 | Keyboard shortcuts (`Ctrl`/`Cmd`) | Validated (Linux, Windows, macOS) | Browser modifier state is injected as named modifiers; standalone modifier keys are ignored |
-| Viewer-window display matching | Implemented | First viewer picks a host mode with the same aspect ratio that fits the window; one-shot per session, `--match-viewer=false` disables |
+| Viewer-window display matching | Validated (Windows, macOS) | First viewer picks a host mode with the same aspect ratio that fits the window; one-shot per session, `--match-viewer=false` disables. macOS restarts its capture so the new size reaches the viewer |
 | Tailscale Serve deployment | Validated (Linux, Windows, macOS) | HTTPS rule, loopback-only agent, ephemeral CI node |
 | Audio capture | Implemented (opt-in) | `--audio`; Windows loopback, default input elsewhere |
 | Clipboard sync | Planned | M1 |
@@ -462,8 +462,9 @@ node web/e2e/agent-smoke.mjs --url http://127.0.0.1:8080
   Resizing the window later does not reconfigure a running capture. The hosted
   macOS image defaults to 1024×768 and has no 16:10 modes, so a 16:10 viewer
   keeps the current mode; `GET /api/display` reports the current mode, the
-  available modes and the last decision. Browser-reserved shortcuts such as
-  `Ctrl+W` cannot be intercepted by the page.
+  available modes and the last decision. On macOS the switch restarts the
+  capture element, which costs a brief renegotiation hiccup. Browser-reserved
+  shortcuts such as `Ctrl+W` cannot be intercepted by the page.
 - No clipboard sync, TURN fallback, or application-level authentication in v1.
 
 ## Security

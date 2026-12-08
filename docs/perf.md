@@ -108,4 +108,9 @@ capture, the screen and the browser. `macos-latest` boots at 1024×768 and
 advertises 4:3 and 16:9 modes (800×600 through 1920×1080) but no 16:10 mode, so
 a 1600×1000 window correctly reports `Unchanged` with
 `no 1.612:1 mode fits` instead of pretending to match, while a 16:9 window
-matches 1600×900.
+switches to 1600×900. That switch used to leave the macOS capture at 1024×768
+because `avfvideosrc` fixes its output size at start; the agent now restarts the
+capture element, and a rebuilt agent reported 1600×900 for the capture, the
+screen and the decoded stream, with the displayed desktop filling the viewer
+without letterboxing. The restart costs one short renegotiation hiccup at
+connect time.

@@ -104,8 +104,11 @@ Before the first frame is negotiated, the client reports its window size to
 `POST /api/window`. When `--match-viewer` is on (the default), the agent picks
 the host display mode with the same aspect ratio that fits inside that window
 and applies it as a session-only configuration, so a later logout restores the
-runner's original mode. The switch is attempted once per process: a live
-capture is never renegotiated because a window was resized. `GET /api/display`
+runner's original mode. The switch is attempted once per process: a window
+resize alone never reconfigures a live capture. After a successful switch the
+capture element is restarted on macOS, because `avfvideosrc` fixes its output
+size when it starts; `webrtcsink` then renegotiates the new resolution with the
+viewer. Other platforms pick the new size up by themselves. `GET /api/display`
 returns the current mode, the available modes and the outcome of the last
 attempt, which is how a single-mode runner reports the degradation instead of
 silently ignoring the request.
