@@ -23,6 +23,10 @@ on:
       debug:
         description: GST_DEBUG for the agent (empty in normal runs)
         default: ""
+      build_from_source:
+        description: Build the agent from this commit instead of the latest release
+        type: boolean
+        default: false
         required: false
 
 permissions:
@@ -81,7 +85,39 @@ jobs:
             fi
           done
 
+      - uses: actions/setup-node@v7
+        if: ${{ inputs.build_from_source }}
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build the client from source
+        if: ${{ inputs.build_from_source }}
+        working-directory: web
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build
+
+      - name: Build the agent from source
+        if: ${{ inputs.build_from_source }}
+        run: |
+          set -euo pipefail
+          version=1.28.9
+          base="https://gstreamer.freedesktop.org/data/pkg/osx/$version"
+          curl -fL "$base/gstreamer-1.0-devel-$version-universal.pkg" -o /tmp/gstreamer-devel.pkg
+          sudo installer -pkg /tmp/gstreamer-devel.pkg -target /
+          framework="/Library/Frameworks/GStreamer.framework/Versions/1.0"
+          export PKG_CONFIG_PATH="$framework/lib/pkgconfig"
+          cargo build --release -p osib-agent
+          mkdir -p "${AGENT_DIR}"
+          install -m 755 target/release/osib-agent "${AGENT_DIR}/osib-agent"
+          cp -r web/dist "${AGENT_DIR}/web"
+          ls -l "${AGENT_DIR}"
+
       - name: Fetch the packaged agent
+        if: ${{ !inputs.build_from_source }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

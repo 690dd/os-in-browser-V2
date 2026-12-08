@@ -182,16 +182,26 @@ async fn set_window(
 
     let display = Arc::clone(&state.display);
     let geometry = Arc::clone(&state.geometry);
+    #[cfg(target_os = "macos")]
+    let pipeline = state.clone();
 
     // Display reconfiguration can take a few hundred milliseconds, so keep it
     // off the HTTP worker. Failure is logged by `DisplayController::apply`.
     let _handle = tokio::task::spawn_blocking(move || {
         let outcome = display.apply(desired);
 
-        if outcome.switched()
-            && let Ok(mut geometry) = geometry.lock()
-        {
-            geometry.refresh_screen_size();
+        if outcome.switched() {
+            #[cfg(target_os = "macos")]
+            {
+                // `avfvideosrc` only learns about a new display size when it
+                // restarts, and the mode change needs a moment to commit.
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                pipeline.restart_capture();
+            }
+
+            if let Ok(mut geometry) = geometry.lock() {
+                geometry.refresh_screen_size();
+            }
         }
     });
 

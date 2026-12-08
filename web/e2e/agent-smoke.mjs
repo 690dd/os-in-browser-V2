@@ -332,6 +332,34 @@ async function main() {
   if (decoded.width <= 0 || decoded.height <= 0) {
     throw new Error("decoded video has no dimensions");
   }
+  // A viewer-driven display-mode switch restarts the capture source on macOS,
+  // so the new resolution arrives through WebRTC renegotiation a moment after
+  // the decision is recorded. Wait for the decoded size to follow the capture
+  // instead of sampling once and racing the switch.
+  const settled = await waitFor(
+    async () => {
+      const info = await (await fetch(`${BASE}/api/info`)).json();
+      if (!(info.video.capture_width > 0)) {
+        return null;
+      }
+      const size = await page.evaluate(`(() => {
+        const v = document.querySelector("video.screen");
+        return { width: v.videoWidth, height: v.videoHeight };
+      })()`);
+      const ratio = info.video.capture_width / info.video.capture_height;
+      if (size.width > 0 && Math.abs(size.width / size.height - ratio) <= 0.01) {
+        return size;
+      }
+      return null;
+    },
+    20_000,
+    "decoded resolution to follow the capture",
+  ).catch(() => null);
+  if (settled) {
+    decoded.width = settled.width;
+    decoded.height = settled.height;
+  }
+
   // Re-read the geometry: a viewer-driven display-mode switch or congestion
   // downscale can change the capture size after the first /api/info call.
   const geometry = await (await fetch(`${BASE}/api/info`)).json();

@@ -14,6 +14,9 @@ use crate::state::Geometry;
 #[derive(Clone)]
 pub struct PipelineHandle {
     pipeline: gst::Pipeline,
+    /// The platform capture element. macOS screen capture fixes its output
+    /// size when it starts, so a display-mode switch needs it restarted.
+    capture: gst::Element,
     stopped: Arc<AtomicBool>,
 }
 
@@ -45,6 +48,9 @@ impl PipelineHandle {
         }
 
         let (video_source, video_description) = sources::video(config)?;
+        let capture = video_source
+            .by_name("video-capture")
+            .context("video capture bin is missing its capture element")?;
         pipeline.add(&video_source)?;
         let video_src = video_source.static_pad("src").context("video source has no src pad")?;
         video_src.link(&video_pad).context("failed to link video source to webrtcsink")?;
@@ -82,7 +88,7 @@ impl PipelineHandle {
             });
         }
 
-        let handle = Self { pipeline, stopped: Arc::new(AtomicBool::new(false)) };
+        let handle = Self { pipeline, capture, stopped: Arc::new(AtomicBool::new(false)) };
         handle.spawn_bus_watch();
 
         Ok(handle)
@@ -93,6 +99,30 @@ impl PipelineHandle {
             return;
         }
         let _ = self.pipeline.set_state(gst::State::Null);
+    }
+
+    /// Restart the capture element so it re-reads the display configuration.
+    ///
+    /// `avfvideosrc` in screen-capture mode fixes its output size when it
+    /// starts, so a display mode applied after streaming began is not visible
+    /// until the element restarts. The other backends pick the new size up by
+    /// themselves, so they never pay for the hiccup. `webrtcsink` renegotiates
+    /// the new caps with the viewer.
+    pub fn restart_capture(&self) {
+        if self.stopped.load(Ordering::Relaxed) {
+            return;
+        }
+
+        if let Err(error) = self.capture.set_state(gst::State::Ready) {
+            warn!(%error, "capture element did not stop for reconfiguration");
+            return;
+        }
+
+        if let Err(error) = self.capture.sync_state_with_parent() {
+            warn!(%error, "capture element did not restart after the display change");
+        } else {
+            info!("capture restarted to follow the new display mode");
+        }
     }
 
     fn spawn_bus_watch(&self) {

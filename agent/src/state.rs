@@ -105,6 +105,15 @@ impl AppState {
         }
     }
 
+    /// Ask the live pipeline to re-read the display after a mode switch.
+    pub fn restart_capture(&self) {
+        if let Ok(slot) = self.pipeline.lock()
+            && let Some(pipeline) = slot.as_ref()
+        {
+            pipeline.restart_capture();
+        }
+    }
+
     pub fn stop(&self) {
         if self.stopped.swap(true, Ordering::SeqCst) {
             return;
