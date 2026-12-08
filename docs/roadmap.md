@@ -20,6 +20,10 @@ build an agent, and the session is one viewer over Tailscale Serve.
 - [x] Browser client with auto-connect, reconnect, fullscreen, and stats
 - [x] Black letterboxing and correct aspect ratio
 - [x] Decoded-resolution reporting for accurate pointer mapping
+- [x] `Ctrl`/`Cmd` shortcuts through modifier-aware key injection
+- [x] Host display matched to the first viewer's window
+- [x] `GET /api/display` reporting and single-mode degradation
+- [x] Opt-in FEC, retransmission and keyframe-distance knobs
 - [x] Optional system audio
 - [x] CI validation on all three runners
 - [x] Packaged `stream.yml` (`workflow_dispatch`: display session, prebuilt

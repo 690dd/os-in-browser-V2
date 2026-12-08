@@ -41,12 +41,14 @@ checked locally against a mock signalling peer.
 | Documentation, systemd unit, packaging scripts | Implemented | `docs/`, `deploy/`, `scripts/` |
 | GStreamer 1.28 pipeline (`webrtcsink`) | Implemented | Static plugin registration, GCC, FEC off, retransmission on |
 | Linux capture (`ximagesrc`) | Validated | Whole X screen; X11 only (XWayland works) |
-| Windows capture (`d3d11screencapturesrc`, `gdiscreencapsrc` fallback) | Validated | Hosted `windows-latest` session 2, 1024×768; monitor index supported |
-| macOS capture (`avfvideosrc` screen capture) | Validated | Hosted `macos-latest` GUI session, 1024×768; cursor capture enabled |
+| Windows capture (`d3d11screencapturesrc`, `gdiscreencapsrc` fallback) | Validated | Hosted `windows-latest` session 2; the host mode is reported at runtime (1440×900 on the Dec 2026 image); monitor index supported |
+| macOS capture (`avfvideosrc` screen capture) | Validated | Hosted `macos-latest` GUI session, 1024×768 (single mode); cursor capture enabled |
 | Input injection (mouse, wheel, keyboard) | Validated (Linux, Windows, macOS) | `enigo` backend; drag + typing verified over the tailnet on all three; US layout assumed on Windows/macOS |
 | Browser client (SolidJS 2 + `gstwebrtc-api`) | Implemented | Auto-connect, reconnect, stats, fullscreen |
 | Black letterboxing / correct aspect ratio | Implemented | `object-fit: contain` on a black stage |
 | Viewport reporting for accurate pointer mapping | Implemented | `POST /api/viewport` |
+| Keyboard shortcuts (`Ctrl`/`Cmd`) | Validated (Linux, Windows, macOS) | Browser modifier state is injected as named modifiers; standalone modifier keys are ignored |
+| Viewer-window display matching | Implemented | First viewer picks a host mode with the same aspect ratio that fits the window; one-shot per session, `--match-viewer=false` disables |
 | Tailscale Serve deployment | Validated (Linux, Windows, macOS) | HTTPS rule, loopback-only agent, ephemeral CI node |
 | Audio capture | Implemented (opt-in) | `--audio`; Windows loopback, default input elsewhere |
 | Clipboard sync | Planned | M1 |
@@ -61,8 +63,8 @@ checked locally against a mock signalling peer.
 | Runner | Desktop session | Codec | Verified on 2026-12-08 |
 | --- | --- | --- | --- |
 | `ubuntu-26.04` | Xvfb + openbox + xterm | H.264 | 1440×900@60, typing + drag, 226 ms RTT |
-| `windows-latest` | Session 2, `explorer.exe`, 1024×768 | H.264 | 60 fps, pointer + typing in Notepad, 245–314 ms RTT |
-| `macos-latest` (arm64) | Logged-in GUI session, 1024×768 | H.264 (`x264enc`) | 60 fps, pointer + typing in Terminal, 175–315 ms RTT |
+| `windows-latest` | Session 2, `explorer.exe`, 1440×900 (Dec 2026 image; earlier images 1024×768) | H.264 | 60 fps, pointer + typing + Ctrl shortcuts in Notepad, 150–314 ms RTT |
+| `macos-latest` (arm64) | Logged-in GUI session, 1024×768 (single mode) | H.264 (`x264enc`) | 60 fps, pointer + typing + Ctrl/Cmd shortcuts in Terminal, 175–315 ms RTT |
 
 The hosted images provide a logged-in desktop even though the job runs
 non-interactively: Windows runners execute in the active console session (not
@@ -342,6 +344,10 @@ used: it adds an HTTP hop between the browser and the media.
 | `--allow-input` | `OSIB_ALLOW_INPUT` | `true` | Inject remote mouse and keyboard events |
 | `--use-damage` | `OSIB_USE_DAMAGE` | `false` | Use XDamage on X11 to skip unchanged frames |
 | `--monitor` | `OSIB_MONITOR` | `0` | Monitor index (Windows; ignored on Linux/macOS) |
+| `--match-viewer` | `OSIB_MATCH_VIEWER` | `true` | Match the host display mode to the first viewer's window |
+| `--retransmission` | `OSIB_RETRANSMISSION` | `true` | Offer RTP retransmission; `--retransmission=false` disables it |
+| `--fec` | `OSIB_FEC` | `false` | Enable WebRTC forward error correction |
+| `--key-int-max` | `OSIB_KEY_INT_MAX` | `0` | Maximum frames between keyframes; `0` keeps the encoder default |
 
 Bitrates are in **bit/s**, matching `webrtcsink`. For example, `8_000_000` is
 8 Mbit/s.
@@ -368,9 +374,30 @@ decoded resolution to `POST /api/viewport`, so mapping stays correct when
 `webrtcsink` downscales under congestion control.
 
 On Windows and macOS the agent maps X11 keysym names to physical keys on a US
-layout and relies on the browser sending modifier key events separately. A
-non-US layout may produce incorrect characters; a native input backend with
-layout-aware mapping is planned.
+layout. A non-US layout may produce incorrect characters; a native input
+backend with layout-aware mapping is planned.
+
+### Keyboard shortcuts
+
+`gstwebrtc-api` reports the browser's modifier state with every navigation
+event. The agent ignores standalone modifier key events and instead injects
+the matching named modifier (Ctrl, Shift, Alt, Meta) around each key press and
+release. This is what makes `Ctrl+C`, `Ctrl+V`, `Ctrl+A`, `Ctrl+Z` and their
+macOS `Cmd` equivalents arrive at the host: macOS only applies `CGEvent` flags
+that come from named modifier events, and a lost key-up can no longer leave a
+modifier stuck down.
+
+Verified with the real agent and a browser over the tailnet:
+
+| Runner | Check | Result |
+| --- | --- | --- |
+| Linux (Xvfb + xterm) | `Ctrl+A` followed by `xyz` in a raw-mode `cat` | `^Axyz` / `0x01` bytes arrive |
+| Windows (Notepad) | `Ctrl+A`, `Ctrl+Z`, `Ctrl+C` + `Ctrl+V` | Replace, undo and clipboard round trip all work |
+| macOS (Terminal) | `Ctrl+A` via `od -tx1`, plus `Cmd` shortcuts | `0x01` arrives; `Cmd` combinations work |
+
+The browser reserves some combinations for itself (`Ctrl+W`, `Ctrl+T`,
+`Ctrl+N`, and `Cmd+W/T/N` on macOS). The page never sees those events, so they
+cannot be forwarded to the host.
 
 ## Repository layout
 
@@ -431,6 +458,12 @@ node web/e2e/agent-smoke.mjs --url http://127.0.0.1:8080
   audio there requires a monitor/loopback device configured at the OS level.
   Windows uses WASAPI loopback.
 - One viewer at a time. There is no input arbitration between clients.
+- The first viewer decides the display mode, and the switch is one-shot.
+  Resizing the window later does not reconfigure a running capture. The hosted
+  macOS image exposes only 1024×768, so a viewer with a different aspect ratio
+  keeps the current mode; `GET /api/display` reports the current mode, the
+  available modes and the last decision. Browser-reserved shortcuts such as
+  `Ctrl+W` cannot be intercepted by the page.
 - No clipboard sync, TURN fallback, or application-level authentication in v1.
 
 ## Security

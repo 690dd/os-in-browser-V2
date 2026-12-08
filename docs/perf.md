@@ -58,3 +58,50 @@ in hardware or software. The agent pins the profile where an encoder needs help:
 Statically registered plugins (`gst-plugin-webrtc`, `gst-plugin-rtp`) keep the
 release binary self-contained, so a runner needs only the GStreamer runtime, not
 the Rust toolchain.
+
+## Shortcuts, display matching and latency knobs (0.2.x)
+
+Measurements below come from the Windows stream (`osib-48013722800`, agent
+0.2.0, defaults unchanged: retransmission on, FEC off, encoder keyframe
+default) decoded by headless Brave 158 on the same machine that ran the earlier
+macOS baseline. The desktop was a static maximized Notepad, so the bitrate is a
+worst-case-for-throughput, best-case-for-bytes workload.
+
+| Sample | Resolution | Frame rate | Bitrate | Round trip | Jitter | Loss |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 1152×720 | 49 fps | 90 kbit/s | 268 ms | 26 ms | 0.00 % |
+| 2 | 1152×720 | 60 fps | 114 kbit/s | 217 ms | 14 ms | 0.00 % |
+| 3 | 1152×720 | 60 fps | 112 kbit/s | 150 ms | 13 ms | 0.00 % |
+| 4 | 1152×720 | 60 fps | 121 kbit/s | 236 ms | 15 ms | 0.00 % |
+| 5 | 1152×720 | 60 fps | 128 kbit/s | 275 ms | 12 ms | 0.00 % |
+| 6 | 1152×720 | 60 fps | 128 kbit/s | 283 ms | 14 ms | 0.00 % |
+| 7 | 1152×720 | 60 fps | 126 kbit/s | 186 ms | 14 ms | 0.00 % |
+| 8 | 1152×720 | 60 fps | 128 kbit/s | 220 ms | 15 ms | 0.00 % |
+
+One earlier sample reported 722 ms; the tailnet relay in use (`DERP(nyc)`)
+varies by minute. `1152×720` is the congestion controller's 0.8 downscale of the
+1440×900 capture, not a display mode.
+
+Conclusions from these numbers:
+
+- The round trip is 150–283 ms with zero packet loss. That is the DERP relay
+  path, and it is the same order as the 175–315 ms macOS baseline. No encoder
+  or WebRTC setting can remove a relay round trip.
+- Because loss is zero, FEC and RTP retransmission cannot improve latency here.
+  FEC would add bandwidth and duplicate packets; retransmission only acts after
+  loss. Both remain tunable (`--fec`, `--retransmission=false`) for networks
+  where loss does occur.
+- `--key-int-max` shortens decoder recovery after loss but does not affect the
+  first frame (the sink requests a keyframe for every new consumer) and
+  increases bitrate. It is off by default for that reason.
+- The user-visible latency of input is bounded by the same relay round trip:
+  clicks and keypresses take roughly one RTT to reach the host and another
+  fraction to be encoded, which matches the 0.1.x results. The honest fix for
+  lower latency is a tailnet path with working UDP (direct connection), not a
+  code change in the agent.
+
+The viewer-window display matching changes the capture size when the platform
+offers a suitable mode. On the Dec 2026 `windows-latest` image that is a real
+switch (for example 1440×900 → 1600×900); on `macos-latest` only 1024×768 is
+available, so `GET /api/display` reports `Unchanged` with
+`no 1.600:1 mode fits the requested 1600×1000` instead of pretending to match.

@@ -100,6 +100,16 @@ Tailscale-only scope.
    control between `--min-bitrate` and `--max-bitrate`.
 5. The browser receives the stream and attaches it to a `<video>` element.
 
+Before the first frame is negotiated, the client reports its window size to
+`POST /api/window`. When `--match-viewer` is on (the default), the agent picks
+the host display mode with the same aspect ratio that fits inside that window
+and applies it as a session-only configuration, so a later logout restores the
+runner's original mode. The switch is attempted once per process: a live
+capture is never renegotiated because a window was resized. `GET /api/display`
+returns the current mode, the available modes and the outcome of the last
+attempt, which is how a single-mode runner reports the degradation instead of
+silently ignoring the request.
+
 The client uses `object-fit: contain` on a black stage. Letterboxing is black,
 so an aspect-ratio mismatch does not produce white bars, and the video is never
 stretched.
@@ -110,6 +120,12 @@ stretched.
 events and sends them over the control data channel. `webrtcsink` pushes those
 events upstream on the video request pad. The agent installs an upstream pad
 probe, translates the event, and forwards it to a dedicated input thread.
+
+The browser's `modifier_state` travels with each navigation event. The agent
+drops standalone modifier events and wraps every key press/release in the
+matching named modifier before injecting it. That is what makes `Ctrl`/`Cmd`
+shortcuts work on macOS, where `CGEvent` flags must come from named modifier
+events, and it keeps a lost key-up from leaving a modifier held down.
 
 Input is injected with `enigo` in M0. The `InputEvent` enum and the input
 thread boundary are deliberately independent of `enigo`, so native backends can
