@@ -498,11 +498,17 @@ async function main() {
 
   if (POINTER_CHECK) {
     const actual = readCursor();
+    // Re-read the geometry: the first /api/info call may predate the client's
+    // viewport report, and the display switch may have changed the screen size.
+    const current = await (await fetch(`${BASE}/api/info`)).json();
+    if (current.video.reported_width <= 0 || current.video.reported_height <= 0) {
+      throw new Error("agent has no reported decoded size for the pointer check");
+    }
     const expectedScreenX = Math.round(
-      (pointer.expectedX * geometry.video.screen_width) / geometry.video.reported_width,
+      (pointer.expectedX * current.video.screen_width) / current.video.reported_width,
     );
     const expectedScreenY = Math.round(
-      (pointer.expectedY * geometry.video.screen_height) / geometry.video.reported_height,
+      (pointer.expectedY * current.video.screen_height) / current.video.reported_height,
     );
     report("pointer", {
       ...pointer,
