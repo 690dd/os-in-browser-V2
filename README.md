@@ -113,7 +113,7 @@ The two halves are tested independently, without shipping an Electron client:
   with a 245–314 ms round trip over DERP. Clicking moved the desktop pointer and
   typing appeared in Notepad; both steps were captured from Brave.
 - **macOS runner** — a `stream-macos.yml` dispatch on `macos-latest` (arm64)
-  reached agent-ready in **65 s**. The logged-in GUI session (Finder, Dock)
+  reached agent-ready in **65–69 s**. The logged-in GUI session (Finder, Dock)
   was captured at 1024×768, and the client in Brave decoded H.264 at 60 fps and
   0.2–1.3 Mbit/s (about 0.5 Mbit/s on a mostly static screen) with a 175–315 ms
   round trip over DERP. Typing `clear; echo osib-macos-h264 input ok; uname -sm`

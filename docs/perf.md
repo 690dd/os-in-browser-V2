@@ -18,7 +18,7 @@ is faster on both counts.
 | --- | --- | --- | --- | --- | --- | --- |
 | `ubuntu-26.04` | 30 s | H.264 (`openh264enc`) | 1440×900 | 60–68 fps | not recorded | 226 ms |
 | `windows-latest` | 95–116 s | H.264 | 1024×768 | 60 fps | 0.2–0.5 Mbit/s | 245–314 ms |
-| `macos-latest` (arm64) | 65 s | H.264 (`x264enc`) | 1024×768 | 60 fps | 0.2–1.3 Mbit/s | 175–315 ms |
+| `macos-latest` (arm64) | 65–69 s | H.264 (`x264enc`) | 1024×768 | 60 fps | 0.2–1.3 Mbit/s | 175–315 ms |
 
 Client-side details:
 
