@@ -219,8 +219,12 @@ async function main() {
   );
   report("browser", version.Browser);
 
+  // Start on about:blank so the viewport override is in place before the
+  // client loads. Otherwise the first window report can describe the default
+  // headless window (780x499) instead of the requested size, which burns the
+  // one-shot display claim with a size the caller never intended.
   const target = await waitFor(
-    () => cdpJson(`/json/new?${encodeURIComponent(`${BASE}/`)}`, "PUT"),
+    () => cdpJson("/json/new?about:blank", "PUT"),
     20_000,
     "new tab",
   );
@@ -243,6 +247,7 @@ async function main() {
     deviceScaleFactor: 1,
     mobile: false,
   });
+  await page.send("Page.navigate", { url: `${BASE}/` });
 
   const info = await (await fetch(`${BASE}/api/info`)).json();
   report("agent", {
