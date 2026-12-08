@@ -26,7 +26,7 @@ build an agent, and the session is one viewer over Tailscale Serve.
       agent, ephemeral tailnet node, `tailscale serve`)
 - [x] Boot time measurement, job start → first frame (30 s to ready, 3.5 s cold
       navigation to first frame on `ubuntu-26.04`; 95–116 s on
-      `windows-latest` and about 66 s on `macos-latest`)
+      `windows-latest` and 65 s on `macos-latest`)
 - [x] First tagged release (`v0.1.0`)
 
 Known M0 limitations:
