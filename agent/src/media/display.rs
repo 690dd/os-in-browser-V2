@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::Serialize;
 
 /// A display mode expressed in physical pixels.
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct DisplayMode {
     pub width: u32,
     pub height: u32,
@@ -285,7 +285,7 @@ mod platform {
             };
 
             if let Some(mode) = tokens.first().and_then(|token| parse_size(token))
-                && !output.modes.iter().any(|existing| same(existing, mode))
+                && !output.modes.contains(&mode)
             {
                 output.modes.push(mode);
             }
@@ -301,10 +301,6 @@ mod platform {
         let height = height.parse::<u32>().ok()?;
 
         (width > 0 && height > 0).then(|| DisplayMode::new(width, height))
-    }
-
-    fn same(a: &DisplayMode, b: DisplayMode) -> bool {
-        a.width == b.width && a.height == b.height
     }
 }
 
@@ -388,7 +384,7 @@ mod platform {
             }
 
             let mode = DisplayMode::new(devmode.dmPelsWidth, devmode.dmPelsHeight);
-            if !modes.iter().any(|existing| same(existing, mode)) {
+            if !modes.contains(&mode) {
                 modes.push(mode);
             }
         }
@@ -410,10 +406,6 @@ mod platform {
 
     fn empty_devmode() -> DEVMODEW {
         DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..DEVMODEW::default() }
-    }
-
-    fn same(a: &DisplayMode, b: DisplayMode) -> bool {
-        a.width == b.width && a.height == b.height
     }
 }
 
@@ -497,16 +489,12 @@ mod platform {
             }
 
             let mode = DisplayMode::new(width, height);
-            if !unique.iter().any(|existing| same(existing, mode)) {
+            if !unique.contains(&mode) {
                 unique.push(mode);
             }
         }
 
         unique
-    }
-
-    fn same(a: &DisplayMode, b: DisplayMode) -> bool {
-        a.width == b.width && a.height == b.height
     }
 }
 
