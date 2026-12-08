@@ -157,7 +157,17 @@ jobs:
           set -euo pipefail
           name=$(sudo tailscale status --json | python3 -c \
             'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')
-          if ! timeout 180 sudo tailscale cert --cert-file /tmp/osib.crt --key-file /tmp/osib.key "$name"; then
+          # ACME issuance talks to the control plane; retry transient errors.
+          ok=0
+          for attempt in 1 2 3 4 5; do
+            if timeout 180 sudo tailscale cert --cert-file /tmp/osib.crt --key-file /tmp/osib.key "$name"; then
+              ok=1
+              break
+            fi
+            echo "certificate attempt ${attempt} failed; retrying"
+            sleep $((attempt * 10))
+          done
+          if [ "${ok}" != 1 ]; then
             echo "::error::The tailnet cannot issue HTTPS certificates for ${name}. Enable HTTPS certificates in the Tailscale admin console under DNS, then retry. WebRTC needs a secure context, so plain HTTP is not an alternative."
             exit 1
           fi

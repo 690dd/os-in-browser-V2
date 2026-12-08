@@ -125,8 +125,16 @@ jobs:
       - name: Check tailnet HTTPS certificates
         run: |
           $name = (tailscale status --json | ConvertFrom-Json).Self.DNSName.TrimEnd('.')
-          tailscale cert --cert-file "$env:TEMP\osib.crt" --key-file "$env:TEMP\osib.key" $name
-          if ($LASTEXITCODE -ne 0) {
+          # ACME issuance talks to the control plane; transient 5xx/DNS
+          # propagation errors are retried before failing the job.
+          $ok = $false
+          for ($i = 1; $i -le 5; $i++) {
+            tailscale cert --cert-file "$env:TEMP\osib.crt" --key-file "$env:TEMP\osib.key" $name
+            if ($LASTEXITCODE -eq 0) { $ok = $true; break }
+            Write-Host "certificate attempt $i failed; retrying"
+            Start-Sleep -Seconds (10 * $i)
+          }
+          if (-not $ok) {
             throw "The tailnet cannot issue HTTPS certificates for $name. Enable HTTPS certificates under DNS in the Tailscale admin console."
           }
 

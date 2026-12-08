@@ -116,8 +116,11 @@ back to `gdiscreencapsrc`. Both are part of the GStreamer Windows bundles.
    or the packaged app that launches the agent. Without them, capture is black
    and input is ignored.
 
-5. The official installer ships `x264enc` but no `vtenc_h264`, so start the
-   agent with `--codecs h264` to stream H.264 instead of falling back to VP8.
+5. The official installer ships `vtenc_h264`, `vtenc_h264_hw` and `x264enc`.
+   Real Macs use VideoToolbox. In a VM where VideoToolbox cannot open a session
+   demote both features with
+   `GST_PLUGIN_FEATURE_RANK=vtenc_h264:0,vtenc_h264_hw:0` and start the agent
+   with `--codecs h264`; `webrtcsink` then streams H.264 through `x264enc`.
 
 ## Client
 

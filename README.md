@@ -58,11 +58,11 @@ checked locally against a mock signalling peer.
 
 ### Runner support
 
-| Runner | Desktop session | Codec | Verified on 2026-12-07 |
+| Runner | Desktop session | Codec | Verified on 2026-12-08 |
 | --- | --- | --- | --- |
 | `ubuntu-26.04` | Xvfb + openbox + xterm | H.264 | 1440×900@60, typing + drag, 226 ms RTT |
 | `windows-latest` | Session 2, `explorer.exe`, 1024×768 | H.264 | 60 fps, pointer + typing in Notepad, 245 ms RTT |
-| `macos-latest` (arm64) | Logged-in GUI session, 1024×768 | H.264 (`x264enc`) | 60 fps, pointer + typing in Terminal, 175 ms RTT |
+| `macos-latest` (arm64) | Logged-in GUI session, 1024×768 | H.264 (`x264enc`) | 60 fps, pointer + typing in Terminal, 175–315 ms RTT |
 
 The hosted images provide a logged-in desktop even though the job runs
 non-interactively: Windows runners execute in the active console session (not
@@ -104,20 +104,24 @@ The two halves are tested independently, without shipping an Electron client:
   bar moved it, and Enter reached the rendered frame 368 ms after dispatch;
   screenshots of each step were captured from Brave.
 - **Windows runner** — a `stream-windows.yml` dispatch on `windows-latest`
-  reached agent-ready in **95 s**, including the GStreamer runtime install, the
-  release download, the tailnet join and the HTTPS certificate. GitHub runs the
-  job in session 2 with `explorer.exe`, not session 0, so
-  `d3d11screencapturesrc` negotiated 1024×768 BGRA on the Microsoft Basic Render
-  Driver. The client in Brave decoded H.264 at 60 fps, about 0.5 Mbit/s, with a
-  245 ms round trip over DERP. Clicking moved the desktop pointer and typing
-  appeared in Notepad; both steps were captured from Brave.
+  reached agent-ready in **95–116 s** across runs, including the GStreamer
+  runtime install, the release download, the tailnet join and the HTTPS
+  certificate. GitHub runs the job in session 2 with `explorer.exe`, not session
+  0, so `d3d11screencapturesrc` negotiated 1024×768 BGRA on the Microsoft Basic
+  Render Driver. The client in Brave decoded H.264 at 60 fps, about 0.5 Mbit/s,
+  with a 245 ms round trip over DERP. Clicking moved the desktop pointer and
+  typing appeared in Notepad; both steps were captured from Brave.
 - **macOS runner** — a `stream-macos.yml` dispatch on `macos-latest` (arm64)
-  reached agent-ready in **62 s**. The logged-in GUI session (Finder, Dock) was
-  captured at 1024×768, the client in Brave decoded it at 60 fps with a 175 ms
-  round trip, and typing `clear; echo osib-macos input ok; uname -sm` into
-  Terminal produced the output in the stream. The GStreamer macOS package ships
-  `x264enc` but not `vtenc_h264`, so the workflow pins `--codecs h264` and uses
-  the bundled software encoder instead of the ~4 Mbit/s VP8 fallback.
+  reached agent-ready in **about 66 s**. The logged-in GUI session (Finder, Dock)
+  was captured at 1024×768, and the client in Brave decoded H.264 at 60 fps and
+  0.2–1.3 Mbit/s (about 0.5 Mbit/s on a mostly static screen) with a 175–315 ms
+  round trip over DERP. Typing `clear; echo osib-macos-h264 input ok; uname -sm`
+  into Terminal produced `osib-macos-h264 input ok` and `Darwin arm64` in the
+  stream. The package's VideoToolbox encoders (`vtenc_h264`, `vtenc_h264_hw`)
+  cannot open a session in the hosted VM, so the workflow demotes them, pins
+  `--codecs h264` and streams through the bundled `x264enc`; the agent disables
+  CABAC so x264 emits the constrained-baseline profile `webrtcsink` negotiates,
+  instead of the ~4 Mbit/s VP8 fallback.
 
 The Windows and macOS desktops are verified from Brave with screenshots rather
 than pixel assertions, because their wallpaper is not deterministic like the
@@ -207,8 +211,11 @@ manager/desktop, or at least one full-screen client, before the agent.
    (or the packaged app) that runs the agent. Without them, capture is black and
    input injection is ignored. The hosted `macos-latest` image already grants
    Screen Recording to `/bin/bash` and boots a logged-in desktop.
-3. The official macOS installer ships `x264enc` but no `vtenc_h264`, so run the
-   agent with `--codecs h264` to avoid a VP8 fallback.
+3. The official macOS installer ships `vtenc_h264`, `vtenc_h264_hw` and
+   `x264enc`. On a real Mac VideoToolbox is preferred. In a VM where it cannot
+   open a session (such as a hosted runner), demote both features
+   (`GST_PLUGIN_FEATURE_RANK=vtenc_h264:0,vtenc_h264_hw:0`) and run with
+   `--codecs h264`; `webrtcsink` then uses `x264enc`.
 3. If GStreamer is not on the default path, export:
 
    ```bash
@@ -410,8 +417,9 @@ node web/e2e/agent-smoke.mjs --url http://127.0.0.1:8080
   session 0 has no desktop to capture, and macOS requires Screen Recording (and,
   on a normal Mac, Accessibility) grants for the process that launches the
   agent; the hosted image pre-grants Screen Recording to `/bin/bash`. Hardware
-  encoding depends on the image: the GStreamer macOS package has no
-  `vtenc_h264`, so the macOS workflow streams H.264 through `x264enc`.
+  encoding depends on the image: hosted macOS runners cannot open a
+  VideoToolbox session, so the macOS workflow demotes `vtenc_h264` and
+  `vtenc_h264_hw` and streams H.264 through `x264enc`.
 - Linux capture requires X11 (or XWayland). Native Wayland capture is not
   implemented yet.
 - Windows and macOS keyboard mapping assumes a US layout.

@@ -25,8 +25,8 @@ build an agent, and the session is one viewer over Tailscale Serve.
 - [x] Packaged `stream.yml` (`workflow_dispatch`: display session, prebuilt
       agent, ephemeral tailnet node, `tailscale serve`)
 - [x] Boot time measurement, job start → first frame (30 s to ready, 3.5 s cold
-      navigation to first frame on `ubuntu-26.04`; about 95 s on
-      `windows-latest` and 62 s on `macos-latest`)
+      navigation to first frame on `ubuntu-26.04`; 95–116 s on
+      `windows-latest` and about 66 s on `macos-latest`)
 - [x] First tagged release (`v0.1.0`)
 
 Known M0 limitations:
@@ -38,8 +38,9 @@ Known M0 limitations:
   capture. macOS requires Screen Recording (and, on a normal Mac, Accessibility)
   grants for the launching process; the hosted image pre-grants Screen Recording
   to `/bin/bash`.
-- Hardware encoding depends on the image. The GStreamer macOS package has no
-  `vtenc_h264`, so the macOS workflow uses `x264enc` (`--codecs h264`).
+- Hardware encoding depends on the image. Hosted macOS runners cannot open a
+  VideoToolbox session, so the workflow demotes `vtenc_h264` and
+  `vtenc_h264_hw` and uses `x264enc` (`--codecs h264`).
 - Windows and macOS keyboard mapping assumes a US layout.
 - Only one viewer is supported.
 - There is no clipboard sync.

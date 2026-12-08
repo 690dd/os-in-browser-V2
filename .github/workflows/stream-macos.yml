@@ -148,7 +148,17 @@ jobs:
           name=$(sudo "$TS" status --json | python3 -c \
             'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')
           # macOS has no coreutils `timeout`; tailscale cert returns on its own.
-          if ! sudo "$TS" cert --cert-file /tmp/osib.crt --key-file /tmp/osib.key "$name"; then
+          # ACME issuance talks to the control plane; retry transient errors.
+          ok=0
+          for attempt in 1 2 3 4 5; do
+            if sudo "$TS" cert --cert-file /tmp/osib.crt --key-file /tmp/osib.key "$name"; then
+              ok=1
+              break
+            fi
+            echo "certificate attempt ${attempt} failed; retrying"
+            sleep $((attempt * 10))
+          done
+          if [ "${ok}" != 1 ]; then
             echo "::error::The tailnet cannot issue HTTPS certificates for ${name}. Enable HTTPS certificates under DNS in the Tailscale admin console."
             exit 1
           fi
