@@ -318,8 +318,40 @@ jobs:
           }
           "e2e: passed"
 
+          # Keep-alive in slices with a heartbeat instead of one long sleep.
+          # Two runs (49148601665, 49152423858) lost the whole VM a few
+          # minutes into streaming: the step hung with no logs or artifacts
+          # flushed, and the journal only showed "The operation was canceled".
+          # Slicing the sleep turns an agent-only death into a loud step
+          # failure (which still runs the log/artifact steps) and timestamps
+          # the last sign of life every 30s if the VM itself vanishes.
           "streaming for $env:MINUTES`m"
-          Start-Sleep -Seconds ([int]$env:MINUTES * 60)
+          $totalSeconds = [int]$env:MINUTES * 60
+          $elapsed = 0
+          while ($elapsed -lt $totalSeconds) {
+            $slice = [Math]::Min(30, $totalSeconds - $elapsed)
+            Start-Sleep -Seconds $slice
+            $elapsed += $slice
+            $now = [DateTimeOffset]::UtcNow.ToString("HH:mm:ss")
+            if ($agent.HasExited) {
+              "::error::agent exited during streaming (after ${elapsed}s)"
+              Get-Content "$env:AGENT_DIR\agent.err.log" -Tail 150 -ErrorAction SilentlyContinue
+              Get-Content "$env:AGENT_DIR\agent.out.log" -Tail 50 -ErrorAction SilentlyContinue
+              exit 1
+            }
+            try {
+              $info = (Invoke-WebRequest -Uri "http://127.0.0.1:8080/api/info" -UseBasicParsing -TimeoutSec 3).Content | ConvertFrom-Json
+              $agentLine = (Get-Content "$env:AGENT_DIR\agent.out.log" -Tail 1 -ErrorAction SilentlyContinue)
+              if ($agentLine -and $agentLine.Length -gt 160) { $agentLine = $agentLine.Substring(0, 160) }
+              "heartbeat ${now}Z elapsed=${elapsed}s/${totalSeconds}s agent-uptime=$($info.uptime_seconds)s last-agent: $agentLine"
+            } catch {
+              "::error::agent stopped answering /api/info after ${elapsed}s: $($_.Exception.Message)"
+              Get-Content "$env:AGENT_DIR\agent.err.log" -Tail 150 -ErrorAction SilentlyContinue
+              Get-Content "$env:AGENT_DIR\agent.out.log" -Tail 50 -ErrorAction SilentlyContinue
+              exit 1
+            }
+          }
+          "streaming window complete after ${totalSeconds}s"
 
       - name: Agent log
         if: always()
