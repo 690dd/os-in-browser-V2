@@ -201,6 +201,39 @@ jobs:
           $env:GST_PLUGIN_SYSTEM_PATH = "$env:GST_ROOT\lib\gstreamer-1.0"
           $env:PATH = "$env:GST_ROOT\bin;$env:PATH"
 
+          # Hide console windows from the streamed desktop. This step's
+          # PowerShell runs in a visible console in the desktop session, and
+          # a viewer who closes that window sends CTRL_CLOSE_EVENT to
+          # everything attached to the console (this step, the agent, the
+          # runner worker): the VM vanishes, no logs or artifacts flush, and
+          # the job hangs until cancelled (runs 49148601665, 49152423858,
+          # 49154484082 all died this way, within seconds of a viewer
+          # joining). A hidden window cannot be clicked closed; the step's
+          # stdio is redirected by the runner, so hiding changes nothing
+          # functionally. Best-effort: warn and continue on any failure.
+          try {
+            Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class OsibWindow {
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+          }
+          '@
+            $hiddenCount = 0
+            $consoleNames = @("pwsh", "powershell", "WindowsTerminal", "OpenConsole", "cmd", "conhost")
+            foreach ($proc in (Get-Process -Name $consoleNames -ErrorAction SilentlyContinue)) {
+              try {
+                if ($proc.MainWindowHandle -ne 0 -and [OsibWindow]::ShowWindow($proc.MainWindowHandle, 0)) {
+                  $hiddenCount++
+                }
+              } catch { }
+            }
+            "hid $hiddenCount console window(s) from the streamed desktop"
+            "console windows hidden; closing one would kill this job" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          } catch {
+            "::warning::could not hide console windows: $($_.Exception.Message)"
+          }
+
           $agent = Start-Process -FilePath "$env:AGENT_DIR\osib-agent.exe" `
             -ArgumentList "--bind", "127.0.0.1:8080", "--allow-input=true" `
             -WorkingDirectory $env:AGENT_DIR -PassThru -WindowStyle Hidden `
