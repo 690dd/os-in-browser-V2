@@ -244,13 +244,74 @@ jobs:
           ""
           "served over HTTPS: https://$name/"
 
-          $env:CHROME_PATH = "C:\Program Files\Google\Chrome\Application\chrome.exe"
+          # Do not hard-code the Chrome path: runner images move or drop it
+          # (run 48879336019 died on a 20s DevTools timeout because the pinned
+          # path no longer launched). Probe the usual install locations, take
+          # the first browser that answers --version, and keep Edge as the
+          # fallback the e2e retry below can use.
+          $candidates = @(
+            "C:\Program Files\Google\Chrome\Application\chrome.exe",
+            "C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe",
+            "C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+          )
+          # Chrome/Edge are GUI-subsystem binaries: `&` does not wait for them,
+          # so probe with Start-Process and a bounded wait instead.
+          $browser = $null
+          foreach ($candidate in $candidates) {
+            if (-not (Test-Path $candidate)) { continue }
+            $version = ""
+            $ok = $false
+            try {
+              $probeOut = "$env:TEMP\osib-browser-version.txt"
+              $probeErr = "$env:TEMP\osib-browser-version.err.txt"
+              $proc = Start-Process -FilePath $candidate -ArgumentList "--version" `
+                -NoNewWindow -PassThru `
+                -RedirectStandardOutput $probeOut -RedirectStandardError $probeErr
+              if ($proc.WaitForExit(15000)) {
+                $ok = ($proc.ExitCode -eq 0)
+                $version = (((Get-Content $probeOut -Raw -ErrorAction SilentlyContinue) ?? "").Trim() -split "`r?`n")[0]
+              } else {
+                $proc.Kill()
+                "browser candidate timed out on --version: $candidate"
+              }
+            } catch {
+              "browser candidate failed to start: $candidate ($($_.Exception.Message))"
+            }
+            if ($ok) {
+              $browser = $candidate
+              "browser: $browser ($version)"
+              break
+            }
+            if ($version) { "browser candidate rejected: $candidate ($version)" }
+          }
+          if (-not $browser) {
+            throw "no working Chrome/Edge found; probed: $($candidates -join '; ')"
+          }
+          $env:CHROME_PATH = $browser
           $env:CDP_PORT = "9223"
           New-Item -ItemType Directory -Force "$env:TEMP\e2e" | Out-Null
           node --version
           node web/e2e/agent-smoke.mjs --url http://127.0.0.1:8080 --out "$env:TEMP\e2e" `
             --viewport 1600x900 --pointer-check true
-          if ($LASTEXITCODE -ne 0) {
+          $e2eExit = $LASTEXITCODE
+          if ($e2eExit -ne 0) {
+            # One retry with Edge covers a Chrome that exists but fails to
+            # start headless on this particular VM (the 48879336019 failure).
+            $edge = @(
+              "C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+              "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+            ) | Where-Object { (Test-Path $_) -and ($_ -ne $browser) } | Select-Object -First 1
+            if ($edge) {
+              "::warning::e2e failed with $browser; retrying once with $edge"
+              $env:CHROME_PATH = $edge
+              node web/e2e/agent-smoke.mjs --url http://127.0.0.1:8080 --out "$env:TEMP\e2e" `
+                --viewport 1600x900 --pointer-check true
+              $e2eExit = $LASTEXITCODE
+            }
+          }
+          if ($e2eExit -ne 0) {
             "::error::end-to-end check failed"
             Get-Content "$env:AGENT_DIR\agent.err.log" -Tail 150
             exit 1

@@ -50,6 +50,21 @@ if (!CHROME) {
   process.exit(2);
 }
 
+// A set-but-stale CHROME_PATH (runner image moved the browser) used to surface
+// only as a 20s "connect ECONNREFUSED" timeout with empty browser stderr.
+// Verify the binary actually runs before spawning the long-lived instance.
+{
+  const probe = spawnSync(CHROME, ["--version"], { encoding: "utf8" });
+  if (probe.error || probe.status !== 0) {
+    console.error(
+      `browser binary does not run: ${CHROME} ` +
+        `(status=${probe.status}, error=${probe.error?.message ?? "none"})`,
+    );
+    process.exit(2);
+  }
+  console.log(`browser binary: ${CHROME} (${(probe.stdout || "").trim().split("\n")[0]})`);
+}
+
 mkdirSync(OUT, { recursive: true });
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -114,6 +129,9 @@ async function waitFor(fn, timeoutMs, label, intervalMs = 250) {
       if (last) return last;
     } catch (error) {
       last = error;
+      // A dead browser will never come up; surface its failure immediately
+      // instead of burning the whole timeout on connection-refused retries.
+      if (chromeFailure) throw last;
     }
     await sleep(intervalMs);
   }
@@ -142,6 +160,19 @@ const chrome = spawn(
 let chromeStderr = "";
 chrome.stderr.on("data", (chunk) => {
   chromeStderr += chunk.toString();
+});
+
+// Fail fast with the real reason when the browser dies before opening its
+// DevTools port, instead of reporting a bare connection-refused timeout.
+let chromeFailure = null;
+let chromeKilled = false;
+chrome.on("error", (error) => {
+  chromeFailure = `could not launch ${CHROME}: ${error.message}`;
+});
+chrome.on("exit", (code, signal) => {
+  if (!chromeKilled) {
+    chromeFailure = `browser exited before DevTools came up (code=${code}, signal=${signal})`;
+  }
 });
 
 class Cdp {
@@ -268,7 +299,14 @@ const report = (name, value) => console.log(`${name}: ${JSON.stringify(value)}`)
 
 async function main() {
   const version = await waitFor(
-    () => cdpJson("/json/version"),
+    () => {
+      if (chromeFailure) {
+        throw new Error(
+          `${chromeFailure}; browser stderr: ${chromeStderr.slice(-1000) || "(empty)"}`,
+        );
+      }
+      return cdpJson("/json/version");
+    },
     20_000,
     "Chrome DevTools endpoint",
   );
@@ -712,5 +750,6 @@ main()
     process.exitCode = 1;
   })
   .finally(() => {
+    chromeKilled = true;
     chrome.kill("SIGKILL");
   });
